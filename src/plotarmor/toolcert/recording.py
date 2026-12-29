@@ -29,6 +29,9 @@ class Clock:
     def __init__(self, now_ms: Callable[[], int] | None, wait_ms: Callable[[int], None] | None) -> None:
         self._now_ms, self._wait_ms = now_ms, wait_ms
 
+    def now_ms(self) -> int:
+        return self._now_ms() if self._now_ms else time.monotonic_ns() // 1_000_000
+
     def start(self) -> Callable[[], int]:
         """Returns a function that says how many milliseconds have passed since."""
         real, virtual = time.perf_counter_ns(), self._now_ms() if self._now_ms else 0

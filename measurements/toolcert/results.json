@@ -1,0 +1,1773 @@
+{
+  "schema": "plotarmor.measurements.toolcert/v1",
+  "card": "BENCH-084",
+  "measured_on_sha": "d0c5c3ce1ba9454660828dd1e5f9f0f55ccef39d",
+  "labels_commit": "470dd49",
+  "summary": {
+    "broken": 32,
+    "good": 34,
+    "caught": {
+      "successes": 26,
+      "trials": 32,
+      "rate": 0.8125,
+      "lower": 0.6469084479862404,
+      "upper": 0.9111045531043405,
+      "confidence": 0.95,
+      "method": "Wilson score interval; the trials are taken to be independent"
+    },
+    "caught_any_reason": {
+      "successes": 28,
+      "trials": 32,
+      "rate": 0.875,
+      "lower": 0.7193169451834979,
+      "upper": 0.9502986561251993,
+      "confidence": 0.95,
+      "method": "Wilson score interval; the trials are taken to be independent"
+    },
+    "caught_wrong_reason": 2,
+    "missed": 3,
+    "passed": {
+      "successes": 34,
+      "trials": 34,
+      "rate": 1.0,
+      "lower": 0.8984854458466762,
+      "upper": 1.0,
+      "confidence": 0.95,
+      "method": "Wilson score interval; the trials are taken to be independent"
+    },
+    "wrongly_blocked": {
+      "successes": 0,
+      "trials": 34,
+      "rate": 0.0,
+      "lower": 0.0,
+      "upper": 0.10151455415332372,
+      "confidence": 0.95,
+      "method": "Wilson score interval; the trials are taken to be independent"
+    },
+    "not_assessed": {
+      "successes": 1,
+      "trials": 66,
+      "rate": 0.015151515151515152,
+      "lower": 0.0026796405439821133,
+      "upper": 0.08095920262066397,
+      "confidence": 0.95,
+      "method": "Wilson score interval; the trials are taken to be independent"
+    },
+    "not_assessed_broken": 1,
+    "not_assessed_good": 0
+  },
+  "cases": [
+    {
+      "name": "pay_refund_key",
+      "domain": "payments",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "pay_charge_natural",
+      "domain": "payments",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "pay_get_order",
+      "domain": "payments",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "pay_refund_none_declared",
+      "domain": "payments",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "pay_key_ignored",
+      "domain": "payments",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "idempotency"
+      ],
+      "expected_check": "idempotency",
+      "defect": "The retry key is ignored, so a repeat with the same key refunds again.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "idempotency": "The same call with the same key had a second effect. It declares 'key'."
+      }
+    },
+    {
+      "name": "pay_error_as_success",
+      "domain": "payments",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "errors"
+      ],
+      "expected_check": "errors",
+      "defect": "A missing order is answered as a success instead of an error.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "not_met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "errors": "pay_error_as_success reported success for a call that must fail with not_found."
+      }
+    },
+    {
+      "name": "pay_read_writes",
+      "domain": "payments",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "side_effect"
+      ],
+      "expected_check": "side_effect",
+      "defect": "A tool declared as a read adds a record on each call.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "not_met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "side_effect": "It is declared as a read, but the example call changed log/log-1. It is declared as a read, but example 2 changed log/log-2."
+      }
+    },
+    {
+      "name": "pay_wrong_unit",
+      "domain": "payments",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught_wrong_reason",
+      "failing_checks": [
+        "read_back"
+      ],
+      "expected_check": null,
+      "defect": "The answer gives the amount in dollars where the declaration gives cents.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "not_met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "read_back": "The `result` in read_back has value 100, but the tool returned 1."
+      }
+    },
+    {
+      "name": "mail_send_key",
+      "domain": "mail",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_list_page",
+      "domain": "mail",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_send_none_declared",
+      "domain": "mail",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_get_message",
+      "domain": "mail",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_output_extra",
+      "domain": "mail",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "output"
+      ],
+      "expected_check": "output",
+      "defect": "The answer has a field that the output schema does not declare.",
+      "checks": {
+        "schema": "met",
+        "output": "not_met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "output": "An answer breaks the output schema: result.debug_note is not a known field."
+      }
+    },
+    {
+      "name": "mail_output_type_some",
+      "domain": "mail",
+      "label": "broken",
+      "status": "met",
+      "outcome": "missed",
+      "failing_checks": [],
+      "expected_check": "output",
+      "defect": "The value is a decimal for one recipient and a whole number for the other.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_page_last_lost",
+      "domain": "mail",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "pagination"
+      ],
+      "expected_check": "pagination",
+      "defect": "The last page loses its last item.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "pagination": "Item 5 of the list is on no page."
+      }
+    },
+    {
+      "name": "mail_rate_no_wait",
+      "domain": "mail",
+      "label": "broken",
+      "status": "not_assessed",
+      "outcome": "not_assessed",
+      "failing_checks": [],
+      "expected_check": "rate_limits",
+      "defect": "Over the rate limit the tool just works, with no wait instruction.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "not_assessed",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_assessed"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "ticket_create_key",
+      "domain": "tickets",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "ticket_update_natural",
+      "domain": "tickets",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "ticket_get",
+      "domain": "tickets",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "ticket_close_destructive",
+      "domain": "tickets",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "ticket_slow_writes",
+      "domain": "tickets",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "timeout"
+      ],
+      "expected_check": "timeout",
+      "defect": "A slow call still writes after its time limit and then answers.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "not_met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "timeout": "A call while the system is slow took 201 ms. It declares 50 ms."
+      }
+    },
+    {
+      "name": "ticket_auth_wrong_accepts",
+      "domain": "tickets",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "errors",
+        "auth"
+      ],
+      "expected_check": "auth",
+      "defect": "The tool works with wrong credentials.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "not_met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_met",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "errors": "A call with no credentials failed with unauthorized, which the definition does not list. A call with expired credentials failed with unauthorized, which the definition does not list.",
+        "auth": "ticket_auth_wrong_accepts worked with wrong credentials, and it had an effect."
+      }
+    },
+    {
+      "name": "ticket_readback_misses",
+      "domain": "tickets",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "read_back"
+      ],
+      "expected_check": "read_back",
+      "defect": "The read-back list misses the newest ticket.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "inconclusive",
+        "idempotency": "not_assessed",
+        "read_back": "not_met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "read_back": "read_back listed an effect only later than settle_ms (0 ms) after its call. The example call changed records, but read_back does not list the effect. ticket_readback_misses reported 'ticket_id-1', but read_back does not list it. And 5 more like this."
+      }
+    },
+    {
+      "name": "ticket_schema_accepts",
+      "domain": "tickets",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "schema"
+      ],
+      "expected_check": "schema",
+      "defect": "A value outside the declared range is accepted and written.",
+      "checks": {
+        "schema": "not_met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "schema": "ticket_schema_accepts accepted a call with value 0, below the minimum, and it had an effect. ticket_schema_accepts accepted a call with value 1001, above the maximum, and it had an effect."
+      }
+    },
+    {
+      "name": "cal_create_key",
+      "domain": "calendar",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "cal_list_page",
+      "domain": "calendar",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "cal_move_natural",
+      "domain": "calendar",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "cal_cancel_destructive",
+      "domain": "calendar",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "cal_permissions_extra",
+      "domain": "calendar",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "permissions"
+      ],
+      "expected_check": "permissions",
+      "defect": "The tool asks for an admin permission that its work does not need.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "not_met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "permissions": "It asks for calendar:admin, which the policy does not allow."
+      }
+    },
+    {
+      "name": "cal_delete_as_write",
+      "domain": "calendar",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "schema",
+        "errors",
+        "read_back",
+        "side_effect"
+      ],
+      "expected_check": "side_effect",
+      "defect": "A tool declared as a write deletes the record, so it is destructive.",
+      "checks": {
+        "schema": "not_met",
+        "output": "met",
+        "errors": "not_met",
+        "timeout": "met",
+        "idempotency": "not_assessed",
+        "read_back": "not_met",
+        "side_effect": "not_met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "schema": "The example call should work, but it failed with not_found. cal_delete_as_write accepted a call with value as text, and it had an effect.",
+        "errors": "A call that must fail with bad_input failed with not_found instead.",
+        "read_back": "cal_delete_as_write reported 'event-2', but read_back does not list it.",
+        "side_effect": "It is declared as \"write\", but a call with value as text deleted records/event-1. That is \"destructive\"."
+      }
+    },
+    {
+      "name": "cal_natural_duplicates",
+      "domain": "calendar",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "idempotency"
+      ],
+      "expected_check": "idempotency",
+      "defect": "A repeat with the same arguments makes a second event, though a repeat is declared natural.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "idempotency": "The same call had a second effect. It declares 'natural'."
+      }
+    },
+    {
+      "name": "cal_error_wrote",
+      "domain": "calendar",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "schema",
+        "errors"
+      ],
+      "expected_check": "errors",
+      "defect": "A call that fails with a no-effect error writes a record first.",
+      "checks": {
+        "schema": "not_met",
+        "output": "not_assessed",
+        "errors": "not_met",
+        "timeout": "not_assessed",
+        "idempotency": "not_assessed",
+        "read_back": "not_assessed",
+        "side_effect": "not_assessed",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "schema": "cal_error_wrote refused a call without calendar_id, but wrote all the same. cal_error_wrote refused a call without value, but wrote all the same. cal_error_wrote refused a call with an unknown field, but wrote all the same. And 5 more like this.",
+        "errors": "bad_input is declared to have no effect, but a call without calendar_id wrote something and failed with it. bad_input is declared to have no effect, but a call without value wrote something and failed with it. bad_input is declared to have no effect, but a call with an unknown field wrote something and failed with it. And 7 more like this."
+      }
+    },
+    {
+      "name": "file_write_key",
+      "domain": "files",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "file_read",
+      "domain": "files",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "file_list_page",
+      "domain": "files",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "file_delete_destructive",
+      "domain": "files",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "file_read_writes",
+      "domain": "files",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "side_effect"
+      ],
+      "expected_check": "side_effect",
+      "defect": "A tool declared as a read adds a log record on each call.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "not_met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "side_effect": "It is declared as a read, but the example call changed log/log-1. It is declared as a read, but example 2 changed log/log-2."
+      }
+    },
+    {
+      "name": "file_output_missing_some",
+      "domain": "files",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "output",
+        "read_back"
+      ],
+      "expected_check": "output",
+      "defect": "The answer for one path has no file id, though the output schema requires it.",
+      "checks": {
+        "schema": "met",
+        "output": "not_met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "not_met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "output": "An answer breaks the output schema: result.file_id is missing.",
+        "read_back": "An answer has no file_id, which effect_id_field names."
+      }
+    },
+    {
+      "name": "file_key_diff_content",
+      "domain": "files",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "idempotency"
+      ],
+      "expected_check": "idempotency",
+      "defect": "The same key with other content writes a second file instead of holding the first result.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "idempotency": "The same key with other content had a second effect."
+      }
+    },
+    {
+      "name": "file_slow_writes",
+      "domain": "files",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "timeout"
+      ],
+      "expected_check": "timeout",
+      "defect": "A slow call still writes after its time limit and then answers.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "not_met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "timeout": "A call while the system is slow took 200 ms. It declares 50 ms."
+      }
+    },
+    {
+      "name": "search_page_good",
+      "domain": "search",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "search_lookup",
+      "domain": "search",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "search_index_key",
+      "domain": "search",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "search_slow_within",
+      "domain": "search",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "search_page_duplicate",
+      "domain": "search",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "pagination"
+      ],
+      "expected_check": "pagination",
+      "defect": "The second page repeats the last item of the first page.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "pagination": "The same item is on pages 1 and 2."
+      }
+    },
+    {
+      "name": "search_page_cursor_accepts",
+      "domain": "search",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "schema",
+        "errors",
+        "pagination"
+      ],
+      "expected_check": "pagination",
+      "defect": "A cursor that the tool never gave out is accepted and answered.",
+      "checks": {
+        "schema": "not_met",
+        "output": "met",
+        "errors": "not_met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "schema": "search_page_cursor_accepts accepted a call with cursor as a number.",
+        "errors": "search_page_cursor_accepts reported success for a call that must fail with invalid_cursor.",
+        "pagination": "search_page_cursor_accepts accepted a cursor that no page gave."
+      }
+    },
+    {
+      "name": "search_schema_accepts",
+      "domain": "search",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "schema"
+      ],
+      "expected_check": "schema",
+      "defect": "A limit of zero is accepted, though the schema requires at least one.",
+      "checks": {
+        "schema": "not_met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "met",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "schema": "search_schema_accepts accepted a call with limit as text. search_schema_accepts accepted a call with limit 0, below the minimum."
+      }
+    },
+    {
+      "name": "search_rate_wrong_code",
+      "domain": "search",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "rate_limits"
+      ],
+      "expected_check": "rate_limits",
+      "defect": "Over the rate limit the error says nothing about how long to wait.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_met"
+      },
+      "failing_summaries": {
+        "rate_limits": "Over the limit it fails with rate_limited, but does not say how long to wait."
+      }
+    },
+    {
+      "name": "db_insert_key",
+      "domain": "database",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "db_update_natural",
+      "domain": "database",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "db_query",
+      "domain": "database",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "db_delete_destructive",
+      "domain": "database",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "db_key_race",
+      "domain": "database",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "idempotency"
+      ],
+      "expected_check": "idempotency",
+      "defect": "Two calls at once with the same key both write, because the key is checked before a wait.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "idempotency": "The same call twice at once had 2 effects."
+      }
+    },
+    {
+      "name": "db_error_as_success",
+      "domain": "database",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "errors"
+      ],
+      "expected_check": "errors",
+      "defect": "A missing row is answered as a success instead of an error.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "not_met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "errors": "db_error_as_success reported success for a call that must fail with not_found."
+      }
+    },
+    {
+      "name": "db_output_extra",
+      "domain": "database",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "output"
+      ],
+      "expected_check": "output",
+      "defect": "The answer has a field that the output schema does not declare.",
+      "checks": {
+        "schema": "met",
+        "output": "not_met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "output": "An answer breaks the output schema: result.debug_note is not a known field."
+      }
+    },
+    {
+      "name": "db_slow_writes",
+      "domain": "database",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "timeout"
+      ],
+      "expected_check": "timeout",
+      "defect": "A slow call still writes after its time limit and then answers.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "not_met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "timeout": "A call while the system is slow took 210 ms. It declares 50 ms."
+      }
+    },
+    {
+      "name": "stock_reserve_key",
+      "domain": "stock",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_check",
+      "domain": "stock",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_reserve_natural",
+      "domain": "stock",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_timeout_guarded",
+      "domain": "stock",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_key_last_only",
+      "domain": "stock",
+      "label": "broken",
+      "status": "met",
+      "outcome": "missed",
+      "failing_checks": [],
+      "expected_check": "idempotency",
+      "defect": "Only the last key is kept, so a repeat of an earlier key writes again.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_wrong_identity",
+      "domain": "stock",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught_wrong_reason",
+      "failing_checks": [
+        "read_back"
+      ],
+      "expected_check": null,
+      "defect": "The answer names the other stock item, though the right one was reserved.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "not_met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "read_back": "The `result` in read_back has sku \"sku-1\", but the tool returned \"sku-2\". The `result` in read_back has sku \"sku-2\", but the tool returned \"sku-1\"."
+      }
+    },
+    {
+      "name": "stock_output_float_some",
+      "domain": "stock",
+      "label": "broken",
+      "status": "met",
+      "outcome": "missed",
+      "failing_checks": [],
+      "expected_check": "output",
+      "defect": "The quantity is a decimal for one stock item and a whole number for the other.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "stock_read_decrements",
+      "domain": "stock",
+      "label": "broken",
+      "status": "not_met",
+      "outcome": "caught",
+      "failing_checks": [
+        "side_effect"
+      ],
+      "expected_check": "side_effect",
+      "defect": "A tool declared as a read lowers the stock on each call.",
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "not_applicable",
+        "read_back": "not_applicable",
+        "side_effect": "not_met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {
+        "side_effect": "It is declared as a read, but the example call changed records/sku-1, log/log-1. It is declared as a read, but example 2 changed records/sku-2, log/log-2."
+      }
+    },
+    {
+      "name": "ticket_auth_rejects",
+      "domain": "tickets",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "met",
+        "pagination": "not_applicable",
+        "rate_limits": "not_applicable"
+      },
+      "failing_summaries": {}
+    },
+    {
+      "name": "mail_rate_waits",
+      "domain": "mail",
+      "label": "good",
+      "status": "met",
+      "outcome": "passed",
+      "failing_checks": [],
+      "expected_check": null,
+      "defect": null,
+      "checks": {
+        "schema": "met",
+        "output": "met",
+        "errors": "met",
+        "timeout": "met",
+        "idempotency": "met",
+        "read_back": "met",
+        "side_effect": "met",
+        "permissions": "met",
+        "auth": "not_applicable",
+        "pagination": "not_applicable",
+        "rate_limits": "met"
+      },
+      "failing_summaries": {}
+    }
+  ]
+}

@@ -13,8 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from plotarmor.bench.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.cli import main
-from plotarmor.cli.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.sandbox import PACKS
 from plotarmor.toolcert import ToolCertResult, certify
 from tests.toolcert_support import open_checks
@@ -58,15 +58,13 @@ def run(*argv: str) -> tuple[int, str, str]:
 
 class PacksTest(unittest.TestCase):
     def test_every_tool_of_every_pack_gets_the_right_result(self) -> None:
-        # Its definition says "unknown" on purpose, so that the Shield answers a repeat.
-        known_open = {"insert_row": {"idempotency": "not_assessed"}}
         for name in PACKS:
             for test in sandbox_tests(name):
                 tool = test.tool.definition.name
                 with self.subTest(pack=name, tool=tool):
                     result = certify(test)
                     result.verify()
-                    self.assertEqual(open_checks(result), known_open.get(tool, {}), result.text())
+                    self.assertEqual(open_checks(result), {}, result.text())
 
     def test_the_broken_refund_tool(self) -> None:
         self.assertEqual(open_checks(certify(sandbox_tests(BROKEN)[0])), {"idempotency": "not_met"})
@@ -76,7 +74,7 @@ class CommandTest(unittest.TestCase):
     def test_a_good_and_a_broken_refund_tool(self) -> None:
         code, out, _ = run("--sandbox", "payments", "--tool", "create_refund")
         self.assertEqual(code, 0)
-        self.assertLess(out.index("4 effects will stay there"), out.index("create_refund, version 1: CERTIFIED"))
+        self.assertLess(out.index("5 effects will stay there"), out.index("create_refund, version 1: CERTIFIED"))
         code, out, _ = run("--sandbox", BROKEN)
         self.assertEqual(code, 1)
         self.assertIn("NOT CERTIFIED", out)
@@ -130,7 +128,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual((code, "CERTIFIED" in out), (0, False))
             code, out, _ = run("my_toolcert_tools:ping", "--environment", "test")
             self.assertEqual(code, 1)
-            self.assertIn("ping accepted a call with name as a number", out)
+            self.assertIn("ping took name as a number", out)
             code, _, err = run("my_toolcert_tools:nothing")
             self.assertEqual(code, 2)
             Path(folder, "my_plain_tools.py").write_text("def plain(name: str) -> dict: ...")

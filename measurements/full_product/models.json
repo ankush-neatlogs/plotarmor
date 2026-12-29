@@ -1,0 +1,27 @@
+{
+  "about": "The OpenRouter models of docs/full-product-benchmark-plan.md, plus the retained Responses route fixture. Prices are list prices in dollars for a million tokens, read on 28 December 2026. `fixed` is sent with every request through OpenRouter. Each OpenRouter request uses a 4,096-token output cap.",
+  "deepseek-1214": {
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "route": "openrouter",
+    "fixed": {"provider": {"order": ["DeepSeek"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+    "price_in": 0.15,
+    "price_out": 0.6,
+    "max_output": 4096
+  },
+  "haiku": {
+    "model": "anthropic/claude-haiku-5.5",
+    "route": "openrouter",
+    "fixed": {"provider": {"order": ["anthropic"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+    "price_in": 0.1,
+    "price_out": 0.5,
+    "max_output": 4096
+  },
+  "astra": {
+    "model": "gpt-6.3-astra",
+    "route": "responses",
+    "fixed": {},
+    "price_in": 8.0,
+    "price_out": 40.0,
+    "max_output": 128000
+  }
+}

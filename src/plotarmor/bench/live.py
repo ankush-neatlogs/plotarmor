@@ -94,10 +94,40 @@ class Pinned:
         return response
 
 
+KEY_CAME_BACK = "The provider sent our API key back. No further request is sent, and what ran is no result. Replace the key."
+
+
+class KeyKept:
+    """A model client that ends the run when the provider has sent our key back, in an answer or in
+    an error. The client below has taken the key out of what it passes on, so nothing of it is
+    recorded. But a provider that does this is not one whose answers are measured."""
+
+    def __init__(self, client: ModelClient, http: HttpModel, budget: Budget) -> None:
+        self._client, self._http, self._budget = client, http, budget
+
+    @property
+    def about(self) -> Mapping[str, Any]:
+        return self._client.about
+
+    def complete(self, messages: Sequence[Mapping[str, Any]], tools: Sequence[Mapping[str, Any]] = ()) -> ModelResponse:
+        try:
+            response = self._client.complete(messages, tools)
+        except ModelError:
+            if not self._http.key_came_back:
+                raise
+            response = None
+        if self._http.key_came_back:
+            self._budget.halt(KEY_CAME_BACK)  # also for the trials that run beside this one
+            raise BudgetReached(KEY_CAME_BACK)
+        assert response is not None
+        return response
+
+
 def live_agent(settings: ModelSettings, budget: Budget, directory: Path, *, max_output_tokens: int, provider: str | None = None) -> ModelAgent:
     """A model over HTTP. The cap is asked before every request, and every answer is recorded in
     `directory`. `max_output_tokens` is what the cap counts for the output of one request."""
-    capped: ModelClient = CappedModel(HttpModel(settings), budget, max_output_tokens=max_output_tokens, attempts=settings.retries + 1)
+    http = HttpModel(settings)
+    capped: ModelClient = KeyKept(CappedModel(http, budget, max_output_tokens=max_output_tokens, attempts=settings.retries + 1), http, budget)
     if provider:
         capped = Pinned(capped, provider, budget)
     return ModelAgent(RecordingClient(capped, directory / RECORDING))

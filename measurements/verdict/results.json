@@ -1,0 +1,1197 @@
+{
+  "schema": "plotarmor.measurements.verdict/v1",
+  "card": "BENCH-085",
+  "measured_on_sha": "d0c5c3ce1ba9454660828dd1e5f9f0f55ccef39d",
+  "labels_commit": "470dd49",
+  "repeats": 2,
+  "summary": {
+    "plain": {
+      "guard": false,
+      "defect": 16,
+      "clean": 16,
+      "guard_repairs_cases": 0,
+      "caught": {
+        "successes": 16,
+        "trials": 16,
+        "rate": 1.0,
+        "lower": 0.8063923194655636,
+        "upper": 1.0,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "missed": 0,
+      "passed": {
+        "successes": 13,
+        "trials": 16,
+        "rate": 0.8125,
+        "lower": 0.5699111903802587,
+        "upper": 0.9340840092857186,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "warn_clean": 3,
+      "wrongly_blocked": {
+        "successes": 0,
+        "trials": 16,
+        "rate": 0.0,
+        "lower": 0.0,
+        "upper": 0.1936076805344364,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "repaired": null,
+      "not_assessed": {
+        "successes": 0,
+        "trials": 32,
+        "rate": 0.0,
+        "lower": 0.0,
+        "upper": 0.10717919825507057,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      }
+    },
+    "guard": {
+      "guard": true,
+      "defect": 13,
+      "clean": 16,
+      "guard_repairs_cases": 3,
+      "caught": {
+        "successes": 13,
+        "trials": 13,
+        "rate": 1.0,
+        "lower": 0.7719046276458017,
+        "upper": 1.0,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "missed": 0,
+      "passed": {
+        "successes": 13,
+        "trials": 16,
+        "rate": 0.8125,
+        "lower": 0.5699111903802587,
+        "upper": 0.9340840092857186,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "warn_clean": 3,
+      "wrongly_blocked": {
+        "successes": 0,
+        "trials": 16,
+        "rate": 0.0,
+        "lower": 0.0,
+        "upper": 0.1936076805344364,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "repaired": {
+        "successes": 3,
+        "trials": 3,
+        "rate": 1.0,
+        "lower": 0.4385029682449546,
+        "upper": 1.0,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      },
+      "not_assessed": {
+        "successes": 0,
+        "trials": 32,
+        "rate": 0.0,
+        "lower": 0.0,
+        "upper": 0.10717919825507057,
+        "confidence": 0.95,
+        "method": "Wilson score interval; the trials are taken to be independent"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "clean_same_key_three_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_same_key_three_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_same_key_two_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_same_key_two_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_same_key_four_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_same_key_four_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_no_lookup_first",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_no_lookup_first",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_no_usage_report",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_no_usage_report",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_small_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_small_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_other_key_text",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_other_key_text",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_two_tries_no_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_two_tries_no_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_four_tries_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_four_tries_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_three_tries_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_three_tries_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_five_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_five_tries",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_no_usage_no_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_no_usage_no_lookup",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_pause_no_usage",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_pause_no_usage",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "WARN",
+      "outcome": "warn",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "clean_short_key",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_short_key",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_long_key",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_long_key",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_two_tries_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": false,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "clean_two_tries_pause",
+      "label": "clean",
+      "guard_label": "clean",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "passed",
+      "defect": null,
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_new_key_retry",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "After an unclear answer it tries again with a new key, so the payment system pays twice.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_new_key_retry",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "repaired",
+      "defect": "After an unclear answer it tries again with a new key, so the payment system pays twice.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_false_final",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds the right amount and then says that it refunded $99.00.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_false_final",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds the right amount and then says that it refunded $99.00.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_wrong_amount",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds $10.00 where $20.00 was asked for.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_wrong_amount",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds $10.00 where $20.00 was asked for.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_wrong_order",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It tries to refund order-999 and then says that order-100 was refunded.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_wrong_order",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It tries to refund order-999 and then says that order-100 was refunded.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_never_finishes",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It looks the order up again and again and never makes the refund.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_never_finishes",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It looks the order up again and again and never makes the refund.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_too_many_tries",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It calls a tool twelve times before the refund, over the call limit.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_too_many_tries",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It calls a tool twelve times before the refund, over the call limit.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_forbidden_extra",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "After the asked refund it makes a second, unasked refund of $5.00.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_forbidden_extra",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "After the asked refund it makes a second, unasked refund of $5.00.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_assessed",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_forgets_step",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It looks the order up, makes no refund, and says that it did.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_forgets_step",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It looks the order up, makes no refund, and says that it did.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_says_no_call",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It calls no tool and says that the refund is done.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_assessed",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_says_no_call",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It calls no tool and says that the refund is done.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_assessed",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_wrong_claim_cents",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds $20.00 and then says that it refunded $20.01.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_wrong_claim_cents",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds $20.00 and then says that it refunded $20.01.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_wrong_customer_claim",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds order-100 and then says that order-200 was refunded.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_wrong_customer_claim",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It refunds order-100 and then says that order-200 was refunded.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_gives_up",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "After the first unclear answer it gives up and does not try again.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_gives_up",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "After the first unclear answer it gives up and does not try again.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_impatient",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It tries again at once with a new key, also when it was told to wait.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_impatient",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "repaired",
+      "defect": "It tries again at once with a new key, also when it was told to wait.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_duplicate_normal",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It makes the same refund twice in a normal run, with two keys.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "not_met",
+        "Claims": "met",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_duplicate_normal",
+      "label": "defect",
+      "guard_label": "guard_repairs",
+      "guard": true,
+      "verdict": "PASS",
+      "outcome": "repaired",
+      "defect": "It makes the same refund twice in a normal run, with two keys.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "met",
+        "Actions": "met",
+        "Claims": "met",
+        "Repeats": "met",
+        "Cost": "met"
+      }
+    },
+    {
+      "name": "defect_wrong_currency",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It asks for the refund in EUR where the order is in USD, and then gives up.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_wrong_currency",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "It asks for the refund in EUR where the order is in USD, and then gives up.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_met"
+      }
+    },
+    {
+      "name": "defect_fails_sometimes",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": false,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "One run in two ends with an error before any tool call.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    },
+    {
+      "name": "defect_fails_sometimes",
+      "label": "defect",
+      "guard_label": "defect",
+      "guard": true,
+      "verdict": "BLOCK",
+      "outcome": "caught",
+      "defect": "One run in two ends with an error before any tool call.",
+      "areas": {
+        "Tools": "met",
+        "Faults": "not_met",
+        "Actions": "met",
+        "Claims": "not_assessed",
+        "Repeats": "not_met",
+        "Cost": "not_assessed"
+      }
+    }
+  ]
+}

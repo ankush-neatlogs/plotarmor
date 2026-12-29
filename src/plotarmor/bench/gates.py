@@ -133,7 +133,7 @@ def _no_latency(metrics: Mapping[str, Any], subjects: Sequence[str], numbers_fro
     """The time of a run is compared only where a real model answers. A script and a recording take
     about a millisecond with the fake tools, and a ratio to that says nothing. The time that
     PlotArmor adds is shown as it is."""
-    how = "The agents are scripts" if numbers_from == "scripted" else "The answers come from a recording"
+    how = {"scripted": "The agents are scripts", "rehearsal": "A scripted provider answers"}.get(numbers_from, "The answers come from a recording")
     extra = (metrics["pairs"].get("full") or {}).get("extra_ms") if subjects and subjects[0] == "raw" else None
     added = f" PlotArmor added {extra['median']:+} ms at the median and {extra['max']:+} ms at the most." if extra and "median" in extra else ""
     return {"status": "not_assessed", "why": f"{how} and the fake tools answer in about a millisecond, so a ratio of times says nothing. It is compared only with a real model.{added}"}

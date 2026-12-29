@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import Trial, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.sandbox_tools import sandbox_tests
 from plotarmor.cli.demo import ReferenceAgent, command, refund_scenario
 from plotarmor.cli.records import (
     DirectoryEvents,
@@ -30,7 +31,6 @@ from plotarmor.cli.records import (
     scope_for,
     write_json,
 )
-from plotarmor.cli.sandbox_tools import sandbox_tests
 from plotarmor.cli.tasks import TASK_PRICES
 from plotarmor.contract import Status, Verdict, loads
 from plotarmor.economics import summarize
@@ -570,7 +570,7 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
         for planned in run["faults"] if planned.endswith(fault)
     }  # fmt: skip
     tools = parts[ClaimName.TOOLCERT.value]
-    to_add = tuple(tools["details"].get("to_add", ())) if tools and held.verdict is not Verdict.PASS else ()
+    to_add = tuple(tools["details"].get("to_add", ())) if tools else ()
     return Done(held, made, answer, directory, not_tried, guarded, to_add, tuple(sorted(delivered)))
 
 
