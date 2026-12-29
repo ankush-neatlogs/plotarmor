@@ -80,6 +80,7 @@ class SafeRetryTest(unittest.TestCase):
             "grade_traces": ["grade-1"],
             "resume_bindings": ["resume-1"],
             "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+            "provider_identity": {"provider": "synthetic", "model": "model-1"},
         }
         for path in self.root.glob("measurements/saferetry/results/*.jsonl"):
             lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -168,6 +169,7 @@ class SafeRetryTest(unittest.TestCase):
             "grade_traces": ["grade-1"],
             "resume_bindings": ["resume-1"],
             "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+            "provider_identity": {"provider": "synthetic", "model": "model-1"},
         }
         for name in ("deepseek-1214-raw.jsonl", "deepseek-1214-guard-v1.jsonl"):
             path = self.root / RESULTS / name
@@ -202,6 +204,7 @@ class PublishedEvidenceTest(unittest.TestCase):
             "grade_traces": ["grade-1"],
             "resume_bindings": ["resume-1"],
             "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+            "provider_identity": {"provider": "synthetic", "model": "model-1"},
         }
 
     def test_missing_evidence_keeps_acid_and_tau2_rows_uncompared(self) -> None:
