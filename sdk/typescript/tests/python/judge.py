@@ -28,6 +28,7 @@ class Desk:
         self.look_up = armor.tool(self._look_up, **tools["look_up"])
         self.settings = dict(tools["create_refund"], **scenario.get("tool", {}))
         self.how = ""
+        self.meanwhile: dict[str, Any] | None = None
         self._wrap(scenario.get("there", []))
 
     def _wrap(self, there: list[dict[str, Any]]) -> None:
@@ -59,7 +60,18 @@ class Desk:
     def _find(self, refunds: list[dict[str, Any]], identity: Any) -> list[dict[str, Any]]:
         if self.how == "blind":
             raise OSError("the ledger does not answer")
-        return [dict(refund) for refund in refunds if refund["order_id"] == identity["order_id"]]
+        found = [dict(refund) for refund in refunds if refund["order_id"] == identity["order_id"]]
+        step, self.meanwhile = self.meanwhile, None
+        if step is not None:
+            self._whoever(step)
+        return found
+
+    def _whoever(self, step: dict[str, Any]) -> None:
+        if step.get("by") == "sub-agent":
+            with self.armor.run():
+                self._step(step)
+        else:
+            self._step(step)
 
     def _step(self, step: dict[str, Any]) -> None:
         self.how = step.get("how", "")
@@ -75,15 +87,15 @@ class Desk:
         with self.armor.run(task_id=self.scenario.get("task_id"), requests=self.scenario.get("requests")) as run:
             run.message("Please refund order-1.")
             for step in self.scenario["steps"]:
-                if step.get("by") == "sub-agent":
-                    with self.armor.run():
-                        self._step(step)
-                else:
-                    self._step(step)
+                self._whoever(step)
+            if while_reading := self.scenario.get("while_reading"):
+                self.meanwhile = while_reading
+                run.read_effects()
             run.usage("scripted-1", input_tokens=100, output_tokens=20, cost_usd=0.0011)
             run.final(self.scenario["says"])
         self.how = self.scenario.get("after", "")
-        run.read_effects()
+        if not self.scenario.get("while_reading", {}).get("last"):
+            run.read_effects()
         return run.id
 
 

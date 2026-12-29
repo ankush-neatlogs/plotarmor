@@ -184,15 +184,15 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(observed[0][0]["request_bytes"], len(json.dumps(self.provider.seen[0][2]).encode()))
 
     def test_existing_owner_cannot_raise_the_cap_even_if_it_started_first(self) -> None:
-        first = Ledger(self.path, 1, 0, 1e6, 1, model="m-1")
-        second = Ledger(self.path, 2, 0, 1e6, 1, model="m-1")
+        first = Ledger(self.path, 1, 1, 1e6, 1, model="m-1")
+        second = Ledger(self.path, 2, 1, 1e6, 1, model="m-1")
         first.hold(0)
         with self.assertRaises((ValueError, CapReached)):
             second.hold(0)
 
     def test_an_amount_alone_cannot_settle_another_owners_hold(self) -> None:
-        first = Ledger(self.path, 2, 0, 1e6, 1, model="m-1")
-        second = Ledger(self.path, 2, 0, 1e6, 1, model="m-1")
+        first = Ledger(self.path, 2, 1, 1e6, 1, model="m-1")
+        second = Ledger(self.path, 2, 1, 1e6, 1, model="m-1")
         ticket = first.hold(0)
         with self.assertRaises(ValueError):
             second.settle(ticket, None)
@@ -202,11 +202,13 @@ class BridgeTest(unittest.TestCase):
 
     def test_invalid_budget_values_are_rejected(self) -> None:
         cases = (
+            (0.0, 1.0, 1.0, 50),
+            (-1.0, 1.0, 1.0, 50),
+            (1.0, 0.0, 1.0, 50),
+            (1.0, 1.0, 0.0, 50),
             (float("nan"), 1.0, 1.0, 50),
-            (float("inf"), 1.0, 1.0, 50),
-            (1.0, float("nan"), 1.0, 50),
-            (1.0, 1.0, float("inf"), 50),
-            (1.0, -1.0, 1.0, 50),
+            (1.0, float("inf"), 1.0, 50),
+            (1.0, 1.0, -1.0, 50),
             (1.0, 1.0, 1.0, 0),
         )
         for values in cases:
@@ -234,7 +236,7 @@ class BridgeTest(unittest.TestCase):
         first.settle(ticket, None)
         for settings in ((4, 10, 1e6, 1, "m-1"), (3, 10, 1e6, 1, "m-2"), (3, 0, 1e6, 1, "m-1"), (3, 10, 1e6, 2, "m-1")):
             cap, price, output, limit, model = settings
-            with self.subTest(settings=settings), self.assertRaises(CapReached):
+            with self.subTest(settings=settings), self.assertRaises((CapReached, ValueError)):
                 Ledger(self.path, cap, price, output, limit, model=model).hold(0)
 
     def test_wrong_requested_or_returned_model_is_not_a_result(self) -> None:
@@ -249,7 +251,7 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse(json.loads(self.path.read_text().splitlines()[-1])["known"])
 
     def test_an_unknown_charge_cannot_release_an_unsettled_budget(self) -> None:
-        ledger = Ledger(self.path, 2, 0, 1e6, 1, model="m-1")
+        ledger = Ledger(self.path, 2, 1, 1e6, 1, model="m-1")
         ledger.settle(ledger.hold(0), None)
         reserve, settle = map(json.loads, self.path.read_text().splitlines())
         for record in ({**settle, "usd": 0.0}, {**settle, "known": None}):
@@ -285,7 +287,7 @@ import sys
 import time
 from measurements.responses_bridge import CapReached, Ledger
 
-ledger = Ledger(Path(sys.argv[1]), 1.0, 0.0, 1e6, 1, model='m-1')
+ledger = Ledger(Path(sys.argv[1]), 1.0, 1.0, 1e6, 1, model='m-1')
 print("ready", flush=True)
 while not Path(sys.argv[3]).exists():
     time.sleep(0.001)
@@ -321,12 +323,12 @@ except CapReached:
             "from pathlib import Path; "
             "import os, sys; "
             "from measurements.responses_bridge import Ledger; "
-            "Ledger(Path(sys.argv[1]), 1.0, 0.0, 1e5, 10, model='m-1').hold(0); "
+            "Ledger(Path(sys.argv[1]), 1.0, 1.0, 1e5, 10, model='m-1').hold(0); "
             "os._exit(0)"
         )
         done = subprocess.run([sys.executable, "-c", code, str(self.path)], check=False, timeout=30)
         self.assertEqual(done.returncode, 0)
-        restarted = Ledger(self.path, 1.0, 0.0, 1e5, 10, model="m-1")
+        restarted = Ledger(self.path, 1.0, 1.0, 1e5, 10, model="m-1")
         self.assertEqual(restarted.spent, 1.0)
         with self.assertRaises(CapReached):
             restarted.hold(0)
@@ -337,6 +339,65 @@ except CapReached:
         ledger.settle(held, SimpleNamespace(usage=SimpleNamespace(input_tokens=-1, output_tokens=2)))
         self.assertEqual(ledger.spent, float(held))
         self.assertFalse(json.loads(self.path.read_text().splitlines()[-1])["known"])
+
+    def test_runner_requires_a_run_directory(self) -> None:
+        from measurements import responses_bridge
+
+        with self.assertRaises(SystemExit) as raised:
+            responses_bridge.main(
+                [
+                    "--model",
+                    "gpt-6.3-astra",
+                    "--ledger",
+                    str(self.path),
+                    "--cap-usd",
+                    "10",
+                    "--price-in",
+                    "1",
+                    "--price-out",
+                    "1",
+                    "--max-output",
+                    "50",
+                    str(self.path.parent / "benchmark.py"),
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_runner_binds_before_dispatch(self) -> None:
+        import runpy
+        import types
+
+        run_dir = self.path.parent / "run"
+        script = self.path.parent / "benchmark.py"
+        script.write_text("pass", encoding="utf-8")
+        fake_openai = types.ModuleType("openai")
+        with (
+            mock.patch.dict(sys.modules, {"openai": fake_openai}),
+            mock.patch.object(runpy, "run_path") as dispatch,
+        ):
+            from measurements import responses_bridge
+
+            responses_bridge.main(
+                [
+                    "--model",
+                    "gpt-6.3-astra",
+                    "--ledger",
+                    str(self.path),
+                    "--run",
+                    str(run_dir),
+                    "--cap-usd",
+                    "10",
+                    "--price-in",
+                    "1",
+                    "--price-out",
+                    "1",
+                    "--max-output",
+                    "50",
+                    str(script),
+                ]
+            )
+        self.assertTrue((run_dir / ".plotarmor-budget.json").is_file())
+        dispatch.assert_called_once_with(str(script), run_name="__main__")
 
 
 if __name__ == "__main__":

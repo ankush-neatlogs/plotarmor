@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from plotarmor.contract import RunResult, Status
+from plotarmor.runtime.order import Order
 from plotarmor.schema import (
     ActionReceipt,
     ActionState,
@@ -133,6 +134,8 @@ class _Work:
         if 1 not in runs.get(run_id, {}):
             raise ContractError("events", f"do not have the start of {run_id}")
         self.runs = {name: [found[seq] for seq in sorted(found)] for name, found in runs.items()}
+        self.order = Order(event for found in self.runs.values() for event in found)
+        self.unknown_tools: set[str] = set()
         self.run_id = run_id
         self.mine = self.runs[run_id]
         first = self.mine[0]
@@ -298,7 +301,10 @@ def _actions(work: _Work, receipts: Receipts) -> _Section:
     effect_ids: set[str] = set()
     for tool in sorted(writes | readings.keys()):
         if tool not in readings:
-            out.missing.append(f"the effects of {tool}, read back from the target system")
+            if tool in work.unknown_tools:
+                out.missing.append(f"the order of the calls to {tool} and its reading is not recorded")
+            else:
+                out.missing.append(f"the effects of {tool}, read back from the target system")
             continue
         event, body = readings[tool]
         found = [effect for effect in body.effects if effect.tool == tool]
@@ -328,27 +334,44 @@ def _actions(work: _Work, receipts: Receipts) -> _Section:
 
 
 def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
-    """The last reading of each tool, if it is later than the last call to that tool. The first run of
-    the work reads for all of its sub-agents."""
+    """The last reading of each tool, if it is later than the last call to that tool for certain. The first run
+    of the work reads for all of its sub-agents."""
     out: dict[str, tuple[Event, EffectsRead]] = {}
+    own_calls = {call.call_id for _, call in work.calls}
     for events in work.runs.values():
         for event in events:
-            if isinstance(event.body, EffectsRead):
-                for tool in event.body.tools:
-                    before = out.get(tool)
-                    if before is None or _is_after(event, before[0]):
+            if not isinstance(event.body, EffectsRead):
+                continue
+            for tool in event.body.tools:
+                if not work.order.valid_reading(event):
+                    work.unknown_tools.add(tool)
+                    continue
+                before = out.get(tool)
+                if before is None:
+                    out[tool] = (event, event.body)
+                else:
+                    relation = work.order.relation(before[0], event)
+                    if relation is True:
                         out[tool] = (event, event.body)
+                    elif relation is None:
+                        if any(effect.call_id in own_calls for effect in event.body.effects):
+                            out[tool] = (event, event.body)
+                        else:
+                            work.unknown_tools.add(tool)
+                            del out[tool]
     for event, call in work.calls:
-        if call.tool in out and _is_after(event, out[call.tool][0]):
-            del out[call.tool]
+        reading = out.get(call.tool)
+        if reading is None:
+            continue
+        relation = work.order.relation(event, reading[0])
+        if relation is True:
+            continue
+        if relation is None:
+            if any(effect.call_id == call.call_id for effect in reading[1].effects):
+                continue
+            work.unknown_tools.add(call.tool)
+        del out[call.tool]
     return out
-
-
-def _is_after(event: Event, other: Event) -> bool:
-    if event.run_id == other.run_id:
-        return event.seq > other.seq
-    # Without a time nobody knows, and then a reading does not count as the later one.
-    return event.at_ms is None or other.at_ms is None or event.at_ms > other.at_ms
 
 
 def _action_receipts(

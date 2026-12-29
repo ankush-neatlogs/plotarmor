@@ -166,6 +166,8 @@ def assess(
     prices: PriceTable = TASK_PRICES,
     key: certificate.LocalKey | None = None,
     tell: Tell = lambda _: None,
+    base: str | None = None,
+    head: str | None = None,
 ) -> Done:
     """Assess one version. `directory` must be new or empty, and gets every record.
 
@@ -245,6 +247,9 @@ def assess(
     done = load(directory, assessment.assessment_id)  # what the files say, as everyone will read them
     assert done is not None
     write_json(directory / "report.json", as_json(done))
+    from plotarmor.result_export import assess_results
+
+    assess_results(directory, base=base, head=head)
     (directory / "report.txt").write_text(text(done) + "\n", encoding="utf-8")
     return done
 

@@ -101,6 +101,16 @@ LIMITS = (
 )
 
 
+def expected_graders(not_graded: object) -> frozenset[str]:
+    if not isinstance(not_graded, Mapping):
+        return frozenset(GRADERS)
+    return frozenset(name for name in GRADERS if name not in not_graded or name == Grader.STATE.value)
+
+
+def missing_graders(graders: Mapping[str, Any], expected: frozenset[str]) -> tuple[str, ...]:
+    return tuple(sorted(expected - set(graders)))
+
+
 def read_records(out: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in (out / "runs.jsonl").read_text(encoding="utf-8").splitlines() if line]
 
@@ -250,8 +260,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Valida
             if Grader.STATE.value in not_graded:
                 problems.append(f"scenario {key} does not grade state")
                 bad_scenarios.add(key)
-            exempt = frozenset(name for name in not_graded if name in GRADERS and name != Grader.STATE.value)
-            scenario_graders[key] = frozenset(GRADERS - exempt)
+            scenario_graders[key] = expected_graders(not_graded)
     if scenarios and not scenario_hashes:
         problems.append("the manifest lists no usable scenario")
     agent_names: list[str] = []
@@ -484,7 +493,7 @@ def _consistent_records(
         missing: list[str] = []
         if expected is not None:
             names = set(graders)
-            missing = sorted(expected - names)
+            missing = list(missing_graders(graders, expected))
             if missing:
                 validation.record_problem(index, f"the trial {trial_id} has no result for grader {', '.join(missing)}")
                 dirty = True
