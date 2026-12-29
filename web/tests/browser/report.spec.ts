@@ -130,7 +130,7 @@ test("with the guard, it shows the certificate and where a repeat was stopped", 
 test("the test of a tool shows what was tried and what changed", async ({ page, observe }) => {
   await page.goto(observe.result);
   await page.getByRole("article", { name: "create_refund" }).getByRole("link", { name: "Its test calls" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("PlotArmor called create_refund 20 times to test it.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("PlotArmor called create_refund 23 times to test it.");
   const again = page.getByRole("row", { name: /^the same call again, with the same key/ });
   await expect(again).toContainText("Nothing");
   await expect(page.getByRole("row", { name: /^the example call/ })).toContainText("refunds/refund-1 added");

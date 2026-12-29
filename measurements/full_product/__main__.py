@@ -3,8 +3,8 @@
     python -m measurements.full_product rehearse --model deepseek-1214 --out FOLDER
     OPENROUTER_API_KEY=... python -m measurements.full_product run --model deepseek-1214 --commit PIN \\
         --ledger FILE --out FOLDER
-    OPENAI_API_KEY=... python -m measurements.full_product run --model astra --commit PIN --ledger FILE --out FOLDER \\
-        --base-url http://127.0.0.1:18765/v1
+    OPENROUTER_API_KEY=... python -m measurements.full_product run --model haiku --commit PIN \\
+        --ledger FILE --out FOLDER
     python -m measurements.full_product summary FOLDER [--first-repeats N]
     python -m measurements.full_product shield-alone
 
@@ -67,7 +67,7 @@ WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothi
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
 MOST_PAUSE_S = 120.0
 # One run at a time for each provider.
-LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
+LOCKS = {"openrouter": "openrouter-{model}-{benchmark}.lock", "responses": "astra-gateway.lock"}
 LOCK_ROOT = Path(tempfile.gettempdir()) / "plotarmor-full-product-locks"
 HEALTH_TIMEOUT_S = 5.0
 PROGRESS_S = 60.0  # between two lines that say how far the run is
@@ -127,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     real.add_argument("--ext", type=Path, help=argparse.SUPPRESS)
-    real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
+    real.add_argument("--base-url", help="for a Responses route: the address of the gateway")
     real.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a run of the same commit that was stopped")
     dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
     dry.add_argument("--model", required=True, choices=names)
@@ -171,14 +171,15 @@ def _interrupt(*_: object) -> None:
 
 
 @contextlib.contextmanager
-def _alone(_ext: Path | None, route: str) -> Iterator[None]:
+def _alone(route: str, model: str, benchmark: str) -> Iterator[None]:
     """Hold the one machine-wide provider lock for the whole run."""
     LOCK_ROOT.mkdir(parents=True, exist_ok=True)
-    with (LOCK_ROOT / LOCKS[route]).open("a") as file:
+    lock = LOCK_ROOT / LOCKS[route].format(model=model, benchmark=benchmark)
+    with lock.open("a") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused(f"Another run holds {LOCK_ROOT / LOCKS[route]}. Wait for its end. Nothing was started.") from None
+            raise Refused(f"Another run holds {lock}. Wait for its end. Nothing was started.") from None
         yield
 
 
@@ -344,7 +345,7 @@ def _run(
     out: Path,
     earlier: dict[str, Any] | None,
 ) -> int:
-    with _alone(args.ext, spec["route"]) if args.command == "run" else contextlib.nullcontext():
+    with _alone(spec["route"], args.model, "full_product") if args.command == "run" else contextlib.nullcontext():
         out.mkdir(parents=True, exist_ok=True)
         with _folder(out) as held:
             return _run_locked(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)

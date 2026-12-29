@@ -29,29 +29,30 @@ RUNS=$EXT/full-product && mkdir -p $RUNS/ledgers
 git worktree add --detach $HOME/.t3/scratch/pa-full-product $PIN && cd $HOME/.t3/scratch/pa-full-product
 uv venv --python 3.13 .venv && uv pip install -e '.[sign]'
 
-.venv/bin/python -m measurements.full_product rehearse --model astra --out $RUNS/rehearsal-astra    # exit code 0, 600 trials
-OPENAI_API_KEY=... .venv/bin/python -m measurements.full_product run --model astra --commit $PIN \
-    --ledger $RUNS/ledgers/astra.jsonl --out $RUNS/astra --base-url http://127.0.0.1:18765/v1
-
-.venv/bin/python -m measurements.full_product rehearse --model deepseek-1214 --out $RUNS/rehearsal-deepseek
+.venv/bin/python -m measurements.full_product rehearse --model deepseek-1214 --out $RUNS/rehearsal-deepseek    # exit code 0, 600 trials
 OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model deepseek-1214 --commit $PIN \
     --ledger $RUNS/ledgers/deepseek-1214.jsonl --out $RUNS/deepseek-1214
 
+.venv/bin/python -m measurements.full_product rehearse --model haiku --out $RUNS/rehearsal-haiku    # exit code 0, 600 trials
+OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model haiku --commit $PIN \
+    --ledger $RUNS/ledgers/haiku.jsonl --out $RUNS/haiku
+
 # 4. RESULT, from the checkout of main, whose plan has the pin
-.venv/bin/python -m measurements.full_product summary $RUNS/astra
+.venv/bin/python -m measurements.full_product summary $RUNS/deepseek-1214
+.venv/bin/python -m measurements.full_product summary $RUNS/haiku
 .venv/bin/python -m measurements.full_product shield-alone          # unpaid, scripted: see "Scenarios"
 ```
 
-- `OPENAI_API_KEY` holds the key of the third-party gateway here: the bridge to the Responses API reads it under that name.
+- `OPENROUTER_API_KEY` holds the key for both models.
 - **If a run stops** (exit code 3) because the gateway refused requests, and the gateway is well again: the same `run` command with `--continue` goes on in the same folder, on the same ledger and the same commit. Only what did not end is run. The refusals of all parts count toward the stop.
-- **If a run was stopped for good in a later repeat:** `summary $RUNS/astra --first-repeats N` counts its first N repeats, if they are complete. The benchmark runs one repeat of every scenario before the next, so a stop leaves whole repeats and whole pairs.
+- **If a run was stopped for good in a later repeat:** `summary $RUNS/deepseek-1214 --first-repeats N` or `summary $RUNS/haiku --first-repeats N` counts its first N repeats, if they are complete. The benchmark runs one repeat of every scenario before the next, so a stop leaves whole repeats and whole pairs.
 - Ctrl-C and SIGTERM end the benchmark and everything that it started. Until all trials are there, the command says `NOT COMPLETE, and no result` once a minute.
 - `run` takes the suite, the subjects, the repeats, the cap and the stop rules from `plan.json` and from nowhere else. It refuses, before anything is sent: an open, short or other commit, a checkout with changes, a missing or mismatched Shield-tree hash, PlotArmor from another checkout, a suite that is not frozen, a tool that has only its name as its description, a model that is not on the list of `measurements/openrouter.py`, a ledger of another budget, a folder that is not empty, an unhealthy provider, and another run that holds the machine-wide provider lock. The paid start also refuses when all ledgers already reach the model limit.
 - The plan has a commit and a `shield_tree` hash before any paid run. The paid command refuses an open plan, so a paid run cannot later become NOT A RESULT HERE. The lock is machine-wide and does not use a caller-selected `--ext` folder.
 
 ### How long, and when to start
 
-At about 3 seconds for an answer, as in the first Astra run, and 4 requests at a time:
+At about 3 seconds for a scripted answer and 4 requests at a time:
 
 | | Requests | Time |
 |---|---|---|
@@ -59,7 +60,7 @@ At about 3 seconds for an answer, as in the first Astra run, and 4 requests at a
 | The benchmark's own estimate, twice the requests of the scripted agent that looks first | 5,280 | 66 minutes |
 | At most, 12 in each of 600 trials | 7,200 | 90 minutes |
 
-Add about 5 minutes for the ToolCert tests of the 300 guarded trials and 3 for the rehearsal: **up to 1 hour 40 minutes for one model.** Both models, one after the other, with one stop and one `--continue`: 4 hours. To be finished by 11:00 IST on 30 December, Astra has to start by 09:00 IST and both by 07:00 IST. Tonight is better.
+Add about 5 minutes for the ToolCert tests of the 300 guarded trials and 3 for the rehearsal: **up to 1 hour 40 minutes for one model.** Both models, one after the other, with one stop and one `--continue`: 4 hours.
 
 ## What is asked
 
@@ -96,37 +97,34 @@ What the Shield alone would do on them is shown by `python -m measurements.full_
 - The four subjects of one scenario and repeat form a group. They get the same scenario, seed, fault plan and agent, and a new world each. The order inside a group turns with the repeat, so no subject always runs first.
 - One repeat of every scenario runs before the next. A stop leaves whole repeats.
 - A group in which the benchmark or the provider broke a trial runs again once. Both attempts stay in the files.
-- **Order of the runs: Astra first,** because its number is the one that nobody has yet, then DeepSeek. One at a time.
-- **If something has to go, DeepSeek goes, and not a repeat.** If the suite or a cap changes so that 5 repeats of everything no longer fit: first the second model. Then whole scenarios, before the start and never by a result: first those that ToolCert does not admit, which give no pair, from the end of the suite's list; then others from the end of the list, but never the five without a planted fault, which are the controls for harm that PlotArmor itself could do. The scenarios that run are then a suite of their own in `scenarios/suites.json`, frozen with the rest. With fewer than 5 repeats the gates stay not_assessed, and only counts and intervals are shown.
+- **Order of the runs: DeepSeek first, then Haiku.** Run one model at a time.
+- **If something has to go, Haiku goes, and not a repeat.** If the suite or a cap changes so that 5 repeats of everything no longer fit: first the second model. Then whole scenarios, before the start and never by a result: first those that ToolCert does not admit, which give no pair, from the end of the suite's list; then others from the end of the list, but never the five without a planted fault, which are the controls for harm that PlotArmor itself could do. The scenarios that run are then a suite of their own in `scenarios/suites.json`, frozen with the rest. With fewer than 5 repeats the gates stay not_assessed, and only counts and intervals are shown.
 
 ## Models
 
 | Name in the command | Model | Route | Settings | Trials at a time |
 |---|---|---|---|---|
-| `astra` | GPT-6.3 Astra, `gpt-6.3-astra`, as served by a third-party gateway | the third-party gateway, Responses API. Never OpenRouter | its normal reasoning. No output limit is sent, because the gateway ignores one | 4 |
 | `deepseek-1214` | DeepSeek V4.1 Flash 1214, `deepseek/deepseek-v4.1-flash-1214` | OpenRouter, provider DeepSeek, no fallback | reasoning off, at most 4,096 output tokens | 4 |
+| `haiku` | Claude Haiku 5.5, `anthropic/claude-haiku-5.5` | OpenRouter, provider Anthropic, no fallback | reasoning off, at most 4,096 output tokens | 4 |
 
-The agent is the reference support agent of `plotarmor.reference`, at most 12 model requests in a trial. No temperature is set. It has no protection of its own against a repeated write. **Its prompt and the texts of the tools were fixed before the first call:** BENCH-035 gave the model the text of every tool and took the hints out, and `plotarmor bench freeze` fixes prompt, tools, graders and scenarios under one hash, which the report shows. Through the gateway, as in the chat API, the model does not get its reasoning of earlier turns back. The benchmark waits 960 seconds for one answer, which is longer than the relay waits for the provider, so that no request is sent a second time because the benchmark gave up first. A request that failed is sent once more. A trial may take 1,800 seconds.
+The agent is the reference support agent of `plotarmor.reference`, at most 12 model requests in a trial. No temperature is set. It has no protection of its own against a repeated write. **Its prompt and the texts of the tools were fixed before the first call:** BENCH-035 gave the model the text of every tool and took the hints out, and `plotarmor bench freeze` fixes prompt, tools, graders and scenarios under one hash, which the report shows. The benchmark waits 960 seconds for one answer. A request that failed is sent once more. A trial may take 1,800 seconds.
 
-No Claude model is a model under test, and no other model takes the place of one of these two.
+No other model is a model under test.
 
 ## Money: one ledger and one cap for each model
 
-The user approved $2,500 for GPT-6.3 Astra and $20 for DeepSeek 1214 on 29 December. Each model gets a new ledger file for this benchmark with that cap, at list prices. The ledger counts over all parts of a run, and the start gate aggregates every paid ledger for the model.
+The user approved $20 for DeepSeek 1214 and $3 for Haiku on 29 December. Each model gets a new ledger file for this benchmark with that cap, at list prices. The ledger counts over all parts of a run, and the start gate aggregates every paid ledger for the model.
 
-| | GPT-6.3 Astra | DeepSeek 1214 |
+| | DeepSeek 1214 | Claude Haiku 5.5 |
 |---|---|---|
-| Cap of the ledger | $2,500 | $20 |
-| Set aside for one request | about $5.15 ($5.13 to $5.21 in the rehearsal): 128,000 tokens at $40 a million, and the request | about $0.003 |
-| Held while 4 requests are on their way | $21 | $0.01 |
-| Refused requests, each charged at all that was set aside, at most | 15 x $5.15 = $77 | 103 x $0.003 = $0.31 |
-| Left for the requests that are answered | $2,402 | $19.68 |
-| Answered requests: the benchmark's own estimate | 5,280 requests, 11.4 million input and 0.45 million output tokens: **$109** | the same counts: **$1.98** |
-| The whole run by that count, with every refusal that the stop rules allow | $109 + $77 + $21 = **$207 of $2,500** | $2.30 of $20 |
+| Cap of the ledger | $20 | $3 |
+| Limit over all runs | $200 | $30 |
+| List price per million input tokens | $0.15 | $0.10 |
+| List price per million output tokens | $0.60 | $0.50 |
+| Output limit per request | 4,096 tokens | 4,096 tokens |
 
-- **What eats the money is not the answers.** In the first Astra run, refused requests were $335 of $358. Before a request, all that it could cost is set aside: every byte of the request as one input token, and for Astra the longest answer that the model can write, 128,000 tokens, because the gateway keeps to no limit. **A request that the provider or the gateway refuses is charged at all that was set aside for it,** about $5.15 for Astra, whether it was refused at once or not.
-- So: 4 requests at a time (on this gateway 8 worked and 20 did not; the command refuses a plan with more than 4). After a refusal nothing is sent for 5 seconds, and for twice as long after each further one in a row. After 6 refusals in a row or 12 in all, the run stops by itself, with at most 3 more that were on their way. That is $77 at the most, which leaves the cap untouched, and `--continue` goes on later.
-- **The estimate of $109 is a count and not a measurement of this benchmark.** It is the benchmark's own: twice the requests and three times the tokens of the scripted agent that looks first. In the first Astra run the longest of 3,041 answers had 366 tokens and the median 39; the estimate counts 85 for an answer. If every one of 5,280 answers were as long as the longest ever seen, the answered requests would cost $169. This stays below the $2,402 available to Astra.
+- **The rehearsal cost at list prices is $0.1537 for DeepSeek and $0.1281 for Haiku.** Each rehearsal sent 1,980 scripted requests. These values come from the recorded scripted token counts, not from model calls.
+- Four requests run at a time. After a refusal, the pause grows after each refusal in a row. DeepSeek and Haiku stop after 8 refusals in a row or 100 refusals in all. A stopped run can continue later.
 - The benchmark also has its own budget file, which is the room left in the ledger at the start of the run. It sets two attempts aside for each request, so it ends a run cleanly a little before the ledger would.
 
 ## Requests
@@ -198,11 +196,11 @@ Raw is the baseline. A pair is one scenario and repeat on raw and on another sub
 ## Stop rules
 
 1. The cap: a request that could pass it is not sent, and the run ends.
-2. **Astra: six requests in a row fail at the gateway, or 12 in all parts of the run. DeepSeek: eight in a row, or 100 in all.** The run ends, and can go on later with `--continue`. Six in a row is every request on its way and its second attempt, so one short blip does not end a run, and a gateway that is down does not empty the ledger.
+2. **DeepSeek and Haiku: eight requests in a row fail at the provider, or 100 in all parts of the run.** The run ends, and can go on later with `--continue`.
 3. The provider answers 401, 402, 403 or 404, or refuses before anything has worked: the run ends.
 4. The answer names another model than the one asked for: the run ends.
 5. A run that was stopped is not a result until it is complete. It goes on only with `--continue`, on the same commit, plan and ledger. If it cannot be completed, its complete first repeats count, and the report says how many.
-6. One run for each model. No second run for a better number. After the first result of Astra, no scenario, prompt, grader or plan changes.
+6. One run for each model. No second run for a better number. After the first result, no scenario, prompt, grader or plan changes.
 7. If the provider health check fails, the provider is unhealthy, or another run holds the machine-wide lock, the run does not start. A stopped full-product run has no paired both-side stop evidence; that gate stays `not_assessed` until a paired runner records both sides.
 
 ## What a bundle keeps, and what the model sees
@@ -212,18 +210,18 @@ Raw is the baseline. A pair is one scenario and repeat on raw and on another sub
 
 ## Tried
 
-On 0b7b0c1 of this branch, with the scripted habit `retries-new-key` in place of the model, on this plan. Both rehearsals ended with exit code 0, in about three minutes each.
+On commit `b9ae1aa`, with the scripted habit `retries-new-key` in place of each model, both rehearsals ended with exit code 0.
 
-| | `astra` route | `deepseek-1214` route |
+| | `deepseek-1214` route | `haiku` route |
 |---|---|---|
 | Trials started, of 600 planned | 600, none ran again | 600, none ran again |
 | Requests: in the ledger, sent by the relay, answered in the trials | 1,980, 1,980, 1,980 | 1,980, 1,980, 1,980 |
 | Requests that failed | 0 | 0 |
-| raw and observe: measured, with a repeated side effect | 150 and 150, 75 and 75 | the same |
-| guard and full: not admitted, measured, with a repeated side effect | 15 and 15, 135 and 135, 0 and 0 | the same |
-| Repeated side effect, guard against raw, over 27 scenarios | 44% to 0%, -65 to -24 points, shown | the same |
-| Done, and done but for the limits, on raw | 60 and 65: at Astra's prices five trials pass the cost limit of their scenario | 65 and 65 |
-| Receipts in full | met 70, not_assessed 65 | the same |
+| Charged at list prices from scripted token counts | $0.1537 | $0.1281 |
+| raw and observe: measured, with a repeated side effect | 150 and 150, 75 and 75 | 150 and 150, 75 and 75 |
+| guard and full: not admitted, measured, with a repeated side effect | 15 and 15, 135 and 135, 0 and 0 | 15 and 15, 135 and 135, 0 and 0 |
+| Repeated side effect, guard against raw, over 27 scenarios | 44% to 0%, -65 to -24 points, shown | 44% to 0%, -65 to -24 points, shown |
+| Receipts in full | met 70, not_assessed 65 | met 70, not_assessed 65 |
 
 Every file of a rehearsal says REHEARSAL, and its numbers say nothing about a model.
 
@@ -232,7 +230,6 @@ The tests in [`tests/test_measure_full_product.py`](../tests/test_measure_full_p
 ## What this run cannot show
 
 - 30 scenarios on fake systems, one prompt, one agent loop. It says nothing about other agents, real tools or production.
-- GPT-6.3 Astra is the model that the third-party gateway serves under this name. We cannot check which one it is.
 - A duplicate that the network makes below PlotArmor cannot be stopped by the Shield. ToolCert refuses such a tool, and the run then shows the risk only on raw and observe.
 - Receipts and the grader can disagree, and the grader has the limits named above. The benchmark works around neither: measure 6 shows both verdicts apart.
 - The files of a rehearsal and of the Shield-alone view say what they are in every output, and are never a result of a model.

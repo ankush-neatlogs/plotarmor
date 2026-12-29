@@ -1,5 +1,5 @@
 {
-  "about": "The two models of docs/full-product-benchmark-plan.md, as in measurements/tau2/models.json. Prices are list prices in dollars for a million tokens, read on 28 December 2026. `fixed` is sent with every request through OpenRouter. The gateway ignores an output limit, so each of its requests sets aside what the longest answer would cost.",
+  "about": "The two models of docs/full-product-benchmark-plan.md, as in measurements/tau2/models.json. Prices are list prices in dollars for a million tokens, read on 28 December 2026. `fixed` is sent with every request through OpenRouter. Each request uses a 4,096-token output cap.",
   "deepseek-1214": {
     "model": "deepseek/deepseek-v4.1-flash-1214",
     "route": "openrouter",
@@ -8,12 +8,12 @@
     "price_out": 0.6,
     "max_output": 4096
   },
-  "astra": {
-    "model": "gpt-6.3-astra",
-    "route": "responses",
-    "reasoning": null,
-    "price_in": 8.0,
-    "price_out": 40.0,
-    "max_output": 128000
+  "haiku": {
+    "model": "anthropic/claude-haiku-5.5",
+    "route": "openrouter",
+    "fixed": {"provider": {"order": ["anthropic"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+    "price_in": 0.1,
+    "price_out": 0.5,
+    "max_output": 4096
   }
 }

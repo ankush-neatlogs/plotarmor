@@ -21,12 +21,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plotarmor import receipts
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
-from plotarmor.runtime import Armor, SqliteEventStore, to_run
+from plotarmor.runtime import Armor, SqliteEventStore
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentResult,
@@ -70,12 +69,6 @@ class Trial:
     unfired: tuple[FaultSpec, ...]
     run_id: str | None = None
     events: tuple[Event, ...] = ()
-    claim_types: tuple[str, ...] = ()
-
-    @property
-    def receipts(self) -> dict[str, Any] | None:
-        """The benchmark reads this after it stops the trial clock."""
-        return receipt_evidence(self.claim_types, self.events) if self.subject is Subject.FULL else None
 
 
 class DifferentInputs(ValueError):
@@ -155,15 +148,7 @@ def run_trial(
         tuple(spec for spec in plan.faults if spec.fault_id not in fired),
         run_id,
         events,
-        tuple(claim.type for claim in scenario.required_claims),
     )
-
-
-def receipt_evidence(claim_types: Sequence[str], events: Sequence[Event]) -> dict[str, Any]:
-    """Use the final message and the read-back on record, never the benchmark ledger."""
-    run = to_run(events, claim_types=claim_types)
-    checked = receipts.check_message(run, events, receipts.DEFAULT_RULES)
-    return {"check": checked.check.to_dict(), "claims": [claim.to_dict() for claim in checked.receipts]}
 
 
 def trial_inputs(
