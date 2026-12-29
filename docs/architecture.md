@@ -488,7 +488,7 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 | A guarded write, local store, without the tool's read-back | 10 ms |
 | The same with the service in the same region | 40 ms |
 | Memory for each open run | 1 MB, plus payloads that are not sent yet |
-| Unsent events | No limit yet: they stay in the local file. A limit of 10,000 or 64 MB is planned |
+| Events that wait for the service | They stay in the local file, which has no limit. The sender remembers 10,000 waiting runs, and counts the events of older ones as `lost`. Those are still in the file |
 
 ## 11. Threat model (SEC-001)
 
