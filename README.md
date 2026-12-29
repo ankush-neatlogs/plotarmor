@@ -128,6 +128,7 @@ To start with your own, run `.venv/bin/plotarmor init`. It writes `plotarmor_age
 ## What is measured, and what is not finished
 
 - **Measured on benchmarks that others wrote,** with real models: fewer unsafe runs with the guard, and also somewhat fewer solved tasks. [The numbers](docs/benchmark-numbers.md) come with their intervals and their limits.
+- **Checked against an independent grader:** [how often PASS, WARN and BLOCK are right](docs/verdict-numbers.md), what was missed and what was blocked by mistake.
 - **Tried one by one:** [every fault against every kind of write tool](docs/fault-matrix.md), with and without the guard. It also shows where the guard does not help.
 - **Not measured:** anything in production. All results come from fake systems with planted faults.
 - **Works today:** everything on this page. Without the service, all records are files in a folder of yours.
