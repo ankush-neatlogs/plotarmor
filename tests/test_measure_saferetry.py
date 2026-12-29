@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import py_compile
 import subprocess
 import sys
@@ -329,7 +330,8 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Changed or added: run.py$"):
             runner.load(repo)
 
-    def test_caches_may_be_there_and_are_not_read(self) -> None:
+    def test_caches_may_be_there_and_are_never_read(self) -> None:
+        """Not while `run` is imported, not by an import long after that, and not in a process of its own."""
         repo = self.benchmark()
         (repo / ".pytest_cache").mkdir()
         (repo / ".pytest_cache" / "README.md").write_text("", encoding="utf-8")
@@ -339,14 +341,26 @@ class RunnerTest(unittest.TestCase):
             # Python takes such a file without a look at the source.
             cache = importlib.util.cache_from_source(str(source))
             py_compile.compile(str(other), cache, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
-        with (
-            mock.patch.dict(sys.modules), mock.patch.object(sys, "path", [*sys.path]),
-            mock.patch.object(sys, "dont_write_bytecode", True),
-        ):  # fmt: skip
-            for name in ("run", "saferetry", "saferetry.agent"):
-                sys.modules.pop(name, None)
-            loaded = runner.load(repo)
-            self.assertEqual((loaded.SAYS, sys.modules["saferetry.agent"].SAYS), ("source", "source"))
+        later = f"""if True:
+            import subprocess, sys
+            sys.path[:0] = {[str(runner.ROOT), str(runner.ROOT / "src")]!r}
+            from pathlib import Path
+            from measurements.saferetry import run as runner
+            runner.COMMIT = {runner.COMMIT!r}
+            loaded = runner.load(Path({str(repo)!r}))
+            import saferetry.agent
+            child = "import sys; sys.path.insert(0, sys.argv[1]); import saferetry.agent as a; print(a.SAYS)"
+            started = subprocess.run([sys.executable, "-c", child, {str(repo)!r}], capture_output=True, text=True)
+            print(loaded.SAYS, saferetry.agent.SAYS, started.stdout.strip(), sys.pycache_prefix)
+        """
+        plain = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
+        done = subprocess.run([sys.executable, "-c", later], capture_output=True, text=True, env=plain)
+        *said, folder = done.stdout.split()
+        self.assertEqual(said, ["source"] * 3, done.stderr)
+        self.assertFalse(Path(folder).exists())
+        control = [sys.executable, "-c", "import saferetry.agent as a; print(a.SAYS)"]
+        used = subprocess.run(control, capture_output=True, text=True, cwd=repo, env=plain).stdout.strip()
+        self.assertEqual(used, "cache", "the planted file must work without our care, or this test shows nothing")
         runner.unchanged(repo)
 
     def test_nothing_is_written_into_the_checkout(self) -> None:
