@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+import queue
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -536,3 +541,181 @@ def measure_guard_breakdown(samples: int = 200) -> dict[str, Any]:
         "other": _component(other_ms),
         "methods": {name: _component(values) for name, values in sorted(method_values.items())},
     }
+
+
+class _McpClient:
+    """A minimal local MCP client for the stdio adapter benchmark."""
+
+    def __init__(self, command: list[str], folder: Path) -> None:
+        self._process = subprocess.Popen(
+            command,
+            cwd=folder,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2] / "src")},
+        )
+        self._lines: queue.Queue[bytes] = queue.Queue()
+        assert self._process.stdout is not None
+        threading.Thread(target=self._read, daemon=True).start()
+        self._next_id = 0
+
+    def _read(self) -> None:
+        assert self._process.stdout is not None
+        for line in self._process.stdout:
+            self._lines.put(line)
+        self._lines.put(b"")
+
+    def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self._next_id += 1
+        message = {
+            "jsonrpc": "2.0",
+            "id": self._next_id,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        assert self._process.stdin is not None
+        self._process.stdin.write(json.dumps(message).encode() + b"\n")
+        self._process.stdin.flush()
+        line = self._lines.get(timeout=30)
+        if not line:
+            raise RuntimeError("the local MCP server closed before its answer")
+        answer = json.loads(line)
+        if answer.get("id") != self._next_id or "error" in answer:
+            raise RuntimeError(f"the local MCP call failed: {answer}")
+        return answer
+
+    def close(self) -> None:
+        try:
+            if self._process.stdin is not None:
+                self._process.stdin.close()
+            self._process.wait(timeout=30)
+        finally:
+            if self._process.poll() is None:
+                self._process.kill()
+                self._process.wait(timeout=10)
+            if self._process.stdout is not None:
+                self._process.stdout.close()
+
+
+def _mcp_command(folder: Path, mode: str | None) -> list[str]:
+    server = Path(__file__).parents[2] / "tests" / "mcp_refund_server.py"
+    direct = [sys.executable, str(server), str(folder)]
+    if mode is None:
+        return direct
+    config = folder / "plotarmor-mcp.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mode": mode,
+                "folder": ".plotarmor",
+                "tools": {
+                    "create_refund": {
+                        "side_effect": "irreversible",
+                        "identity_fields": ["order_id"],
+                        "content_fields": ["amount"],
+                        "effect_id_field": "refund_id",
+                        "timeout_ms": 10_000,
+                        "read_back": {"tool": "list_refunds", "items": "refunds"},
+                    },
+                    "list_refunds": {"side_effect": "read"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return [
+        sys.executable,
+        "-m",
+        "plotarmor.adapters.mcp",
+        "--config",
+        str(config),
+        "--task-id",
+        "benchmark",
+        "--",
+        *direct,
+    ]
+
+
+def _measure_mcp_mode(samples: int, mode: str | None, root: Path) -> dict[str, Any]:
+    root.mkdir(parents=True, exist_ok=True)
+    client = _McpClient(_mcp_command(root, mode), root)
+    values: list[float] = []
+    try:
+        for index in range(3):
+            client.call("create_refund", {"order_id": f"warm-{mode}-{index}", "amount": 1})
+        for index in range(samples):
+            started = time.perf_counter_ns()
+            client.call("create_refund", {"order_id": f"sample-{mode}-{index}", "amount": 1})
+            values.append((time.perf_counter_ns() - started) / 1e6)
+    finally:
+        client.close()
+    result = summarize(values, max(1, samples // 5), seed=701 + len(mode or "direct"))
+    result["_values_ms"] = values
+    return result
+
+
+def measure_mcp_adapter(samples: int = 40) -> dict[str, Any]:
+    """Measure direct, observe, and guard MCP calls over local stdio."""
+    with tempfile.TemporaryDirectory(prefix="plotarmor-mcp-overhead-") as folder:
+        root = Path(folder)
+        direct = _measure_mcp_mode(samples, None, root / "direct")
+        observed = _measure_mcp_mode(samples, "observe", root / "observe")
+        guarded = _measure_mcp_mode(samples, "guard", root / "guard")
+    direct_values = direct.pop("_values_ms")
+    observed_values = observed.pop("_values_ms")
+    guarded_values = guarded.pop("_values_ms")
+    added_observe = summarize(
+        [wrapped - base for wrapped, base in zip(observed_values, direct_values, strict=True)],
+        max(1, samples // 5),
+        seed=711,
+    )
+    added_guard = summarize(
+        [wrapped - base for wrapped, base in zip(guarded_values, direct_values, strict=True)],
+        max(1, samples // 5),
+        seed=712,
+    )
+    return {
+        "samples": samples,
+        "baseline": direct,
+        "observe": observed,
+        "guard": guarded,
+        "added_observe": added_observe,
+        "added_guard": added_guard,
+        "transport_note": (
+            "The adapter and Python path use the same SQLite WAL store. "
+            "The MCP-only cost is the extra proxy process, worker thread, and stdio round trip."
+        ),
+    }
+
+
+def measure_receipt_checks(samples: int = 12) -> dict[str, Any]:
+    """Measure `armor.check` after short and long recorded final messages."""
+    results: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory(prefix="plotarmor-receipts-overhead-") as folder:
+        root = Path(folder)
+        for name, calls, words in (("small", 1, 1), ("long", 40, 240)):
+            events = SqliteEventStore(root / f"{name}.db")
+            armor = Armor("agent", "1", events=events)
+
+            @armor.tool(side_effect="read")
+            def get_order(order_id: str) -> dict[str, Any]:
+                return {"order_id": order_id, "items": [1, 2, 3]}
+
+            values: list[float] = []
+            try:
+                for index in range(samples + 2):
+                    with armor.run(task_id=f"{name}-{index}") as run:
+                        for call_index in range(calls):
+                            get_order(f"order-{index}-{call_index}")
+                        run.final(" ".join(["I checked the order."] * words))
+                    started = time.perf_counter_ns()
+                    report = armor.check(run)
+                    if report is None:
+                        raise RuntimeError("armor.check returned no report")
+                    if index >= 2:
+                        values.append((time.perf_counter_ns() - started) / 1e6)
+            finally:
+                events.close()
+            results[name] = {"calls_per_run": calls, "message_words": words, **summarize(values, max(1, samples // 3), seed=720 + calls)}
+    return {"samples": samples, "scenarios": results}

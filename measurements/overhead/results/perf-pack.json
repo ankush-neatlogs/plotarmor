@@ -1,0 +1,965 @@
+{
+  "schema": "plotarmor.overhead/v1",
+  "meta": {
+    "commit": "805fbb941a6c0b70cd1817d20533c127eeaeac00",
+    "date_utc": "2026-12-29T12:02:52.661700+00:00",
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "processor": "arm",
+    "python": "3.13.15",
+    "python_implementation": "CPython",
+    "cpu_count": 15,
+    "load_average": [
+      3.47,
+      2.44,
+      2.4
+    ],
+    "load_average_after": [
+      2.92,
+      2.53,
+      2.44
+    ],
+    "finished_utc": "2026-12-29T12:04:15.212062+00:00",
+    "duration_seconds": 82.56233304203488
+  },
+  "per_call": {
+    "read_observe": {
+      "load_average": [
+        3.47,
+        2.44,
+        2.4
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.155292,
+        "p95_ms": 0.19672564999999997,
+        "p99_ms": 0.22367075,
+        "ci95_p50_ms": [
+          0.15375,
+          0.157397
+        ],
+        "ci95_p95_ms": [
+          0.1912516275,
+          0.20160107749999995
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000166,
+        "p95_ms": 0.00025,
+        "p99_ms": 0.0003344099999999996
+      },
+      "wrapped": {
+        "p50_ms": 0.15552100000000002,
+        "p95_ms": 0.1969378,
+        "p99_ms": 0.22375541
+      }
+    },
+    "write_observe": {
+      "load_average": [
+        3.47,
+        2.44,
+        2.4
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.149708,
+        "p95_ms": 0.18276045,
+        "p99_ms": 0.21170926,
+        "ci95_p50_ms": [
+          0.148541,
+          0.150958
+        ],
+        "ci95_p95_ms": [
+          0.17788350249999996,
+          0.190417
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000417,
+        "p95_ms": 0.000583,
+        "p99_ms": 0.0007504199999999996
+      },
+      "wrapped": {
+        "p50_ms": 0.150042,
+        "p95_ms": 0.18305445,
+        "p99_ms": 0.21225083
+      }
+    },
+    "write_guard": {
+      "load_average": [
+        3.35,
+        2.48,
+        2.42
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 23.935916499999998,
+        "p95_ms": 37.05388685,
+        "p99_ms": 44.35723134,
+        "ci95_p50_ms": [
+          23.147958,
+          24.3745028875
+        ],
+        "ci95_p95_ms": [
+          33.61393392624999,
+          40.04634732625
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.001708,
+        "p95_ms": 0.004417,
+        "p99_ms": 0.005375409999999999
+      },
+      "wrapped": {
+        "p50_ms": 23.93825,
+        "p95_ms": 37.054510099999995,
+        "p99_ms": 44.36095175999999
+      }
+    },
+    "write_replay": {
+      "load_average": [
+        3.35,
+        2.48,
+        2.42
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.36847949999999996,
+        "p95_ms": 0.43575410000000003,
+        "p99_ms": 0.8712824099999988,
+        "ci95_p50_ms": [
+          0.36441673750000003,
+          0.3736152625
+        ],
+        "ci95_p95_ms": [
+          0.412958,
+          0.456958
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000583,
+        "p95_ms": 0.000834,
+        "p99_ms": 0.00116601
+      },
+      "wrapped": {
+        "p50_ms": 0.3688545,
+        "p95_ms": 0.43617225,
+        "p99_ms": 0.8716274999999988
+      }
+    },
+    "write_read_back": {
+      "load_average": [
+        3.42,
+        2.54,
+        2.44
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 21.0655625,
+        "p95_ms": 33.022844,
+        "p99_ms": 40.182278659999994,
+        "ci95_p50_ms": [
+          20.5190990375,
+          21.968396
+        ],
+        "ci95_p95_ms": [
+          29.302545864999995,
+          35.098207200000004
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.001542,
+        "p95_ms": 0.003916,
+        "p99_ms": 0.00541742
+      },
+      "wrapped": {
+        "p50_ms": 21.067208,
+        "p95_ms": 33.02402945,
+        "p99_ms": 40.18422625
+      },
+      "read_back_alone": {
+        "count": 800,
+        "p50_ms": 0.001416,
+        "p95_ms": 0.002708,
+        "p99_ms": 0.0033342499999999987,
+        "ci95_p50_ms": [
+          0.001208,
+          0.0015832625
+        ],
+        "ci95_p95_ms": [
+          0.002542,
+          0.002834
+        ]
+      },
+      "added_without_read_back": {
+        "count": 800,
+        "p50_ms": 21.064875,
+        "p95_ms": 33.01903179999999,
+        "p99_ms": 40.18119383,
+        "ci95_p50_ms": [
+          20.523083,
+          21.9386791625
+        ],
+        "ci95_p95_ms": [
+          29.762988207499998,
+          35.095543
+        ]
+      }
+    }
+  },
+  "guard_breakdown": {
+    "load_average": [
+      3.42,
+      2.54,
+      2.44
+    ],
+    "load_average_end": [
+      3.39,
+      2.55,
+      2.44
+    ],
+    "calls": 200,
+    "total": {
+      "p50_ms": 20.502458500000003,
+      "p95_ms": 28.493378550000006
+    },
+    "action_store": {
+      "p50_ms": 19.580562,
+      "p95_ms": 26.962835750000007
+    },
+    "event_store": {
+      "p50_ms": 0.291874,
+      "p95_ms": 0.46463745
+    },
+    "tool": {
+      "p50_ms": 0.002584,
+      "p95_ms": 0.004583
+    },
+    "other": {
+      "p50_ms": 0.698502,
+      "p95_ms": 0.9977957000000001
+    },
+    "methods": {
+      "action_claim": {
+        "p50_ms": 9.636104,
+        "p95_ms": 13.024825
+      },
+      "action_finish": {
+        "p50_ms": 9.824228999999999,
+        "p95_ms": 14.981335100000006
+      },
+      "event_append": {
+        "p50_ms": 0.291874,
+        "p95_ms": 0.46463745
+      }
+    }
+  },
+  "per_run": {
+    "load_average": [
+      3.39,
+      2.55,
+      2.44
+    ],
+    "reads_per_run": 10,
+    "pairs": 60,
+    "block_size": 6,
+    "added_total": {
+      "count": 60,
+      "p50_ms": 5.2854375,
+      "p95_ms": 5.878121449999999,
+      "p99_ms": 6.51149944,
+      "ci95_p50_ms": [
+        5.2355760375,
+        5.3129563
+      ],
+      "ci95_p95_ms": [
+        5.3982351,
+        6.4848292
+      ]
+    },
+    "baseline_10_calls": {
+      "p50_ms": 0.000791,
+      "p95_ms": 0.0009621999999999996,
+      "p99_ms": 0.0013940899999999993
+    },
+    "phases": {
+      "open": {
+        "p50_ms": 0.1193335,
+        "p95_ms": 0.14013155,
+        "p99_ms": 0.14363694
+      },
+      "calls": {
+        "p50_ms": 1.843958,
+        "p95_ms": 2.2869649499999984,
+        "p99_ms": 3.0513977199999993
+      },
+      "close": {
+        "p50_ms": 0.0558755,
+        "p95_ms": 0.06951875,
+        "p99_ms": 0.07686868999999998
+      },
+      "record": {
+        "p50_ms": 0.4916665,
+        "p95_ms": 0.5138434000000001,
+        "p99_ms": 0.5260614699999999
+      },
+      "check": {
+        "p50_ms": 2.7680205,
+        "p95_ms": 2.8072815999999996,
+        "p99_ms": 2.85734081
+      }
+    },
+    "calls_added_only": {
+      "count": 60,
+      "p50_ms": 1.843083,
+      "p95_ms": 2.285471849999998,
+      "p99_ms": 3.0505323799999995,
+      "ci95_p50_ms": [
+        1.802126,
+        1.8785794874999997
+      ],
+      "ci95_p95_ms": [
+        1.9265976499999997,
+        2.9821618999999995
+      ]
+    }
+  },
+  "load": {
+    "threads": {
+      "1": {
+        "runs": 1,
+        "calls": 5,
+        "calls_per_second": 41.30578591186633,
+        "wall_seconds": 0.12104841705877334,
+        "requested_writes": 5,
+        "real_writes": 5,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.39,
+          2.55,
+          2.44
+        ],
+        "load_average_end": [
+          3.39,
+          2.55,
+          2.44
+        ],
+        "p50_ms": 24.584167,
+        "p95_ms": 25.136617,
+        "p99_ms": 25.152457000000002
+      },
+      "8": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 56.83188185509485,
+        "wall_seconds": 0.7038302919827402,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.39,
+          2.55,
+          2.44
+        ],
+        "load_average_end": [
+          3.39,
+          2.55,
+          2.44
+        ],
+        "p50_ms": 136.822583,
+        "p95_ms": 153.81821395,
+        "p99_ms": 154.58706626000003
+      },
+      "32": {
+        "runs": 32,
+        "calls": 160,
+        "calls_per_second": 43.87850817259924,
+        "wall_seconds": 3.646432084031403,
+        "requested_writes": 160,
+        "real_writes": 160,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.39,
+          2.55,
+          2.44
+        ],
+        "load_average_end": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "p50_ms": 660.5837085000001,
+        "p95_ms": 921.65220415,
+        "p99_ms": 930.81355972
+      }
+    },
+    "asyncio": {
+      "1": {
+        "runs": 1,
+        "calls": 5,
+        "calls_per_second": 35.48517390839055,
+        "wall_seconds": 0.1409039170248434,
+        "requested_writes": 5,
+        "real_writes": 5,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "load_average_end": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "p50_ms": 26.110459,
+        "p95_ms": 35.6524334,
+        "p99_ms": 37.25278668
+      },
+      "8": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 34.54257286941522,
+        "wall_seconds": 1.1579913329333067,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "load_average_end": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "p50_ms": 231.19622950000002,
+        "p95_ms": 263.25786904999995,
+        "p99_ms": 264.91225925000003
+      },
+      "32": {
+        "runs": 32,
+        "calls": 160,
+        "calls_per_second": 41.80313694863175,
+        "wall_seconds": 3.8274639579467475,
+        "requested_writes": 160,
+        "real_writes": 160,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.52,
+          2.59,
+          2.46
+        ],
+        "load_average_end": [
+          3.47,
+          2.6,
+          2.46
+        ],
+        "p50_ms": 713.8048954999999,
+        "p95_ms": 811.5832667,
+        "p99_ms": 819.13201238
+      }
+    },
+    "processes": {
+      "4_processes_8_runs": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 35.36816714691484,
+        "wall_seconds": 1.1309604999842122,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          3.47,
+          2.6,
+          2.46
+        ],
+        "load_average_end": [
+          3.47,
+          2.6,
+          2.46
+        ],
+        "p50_ms": 22.7955835,
+        "p95_ms": 268.24308569999926,
+        "p99_ms": 662.5105434899999
+      }
+    },
+    "load_average": [
+      3.47,
+      2.6,
+      2.46
+    ]
+  },
+  "memory": {
+    "load_average": [
+      3.28,
+      2.57,
+      2.45
+    ],
+    "recorded_calls": {
+      "100": {
+        "calls": 100,
+        "load_average": [
+          3.47,
+          2.6,
+          2.46
+        ],
+        "rss_before_bytes": 36700160,
+        "peak_rss_bytes": 36945920,
+        "rss_after_run_bytes": 36945920,
+        "rss_after_close_bytes": 36913152,
+        "peak_delta_bytes": 245760,
+        "after_delta_bytes": 245760,
+        "disk_bytes": 131072,
+        "disk_bytes_per_call": 1310.72
+      },
+      "1000": {
+        "calls": 1000,
+        "load_average": [
+          3.47,
+          2.6,
+          2.46
+        ],
+        "rss_before_bytes": 36814848,
+        "peak_rss_bytes": 38862848,
+        "rss_after_run_bytes": 38862848,
+        "rss_after_close_bytes": 38830080,
+        "peak_delta_bytes": 2048000,
+        "after_delta_bytes": 2048000,
+        "disk_bytes": 1175552,
+        "disk_bytes_per_call": 1175.552
+      },
+      "10000": {
+        "calls": 10000,
+        "load_average": [
+          3.28,
+          2.57,
+          2.45
+        ],
+        "rss_before_bytes": 36618240,
+        "peak_rss_bytes": 39911424,
+        "rss_after_run_bytes": 39911424,
+        "rss_after_close_bytes": 39878656,
+        "peak_delta_bytes": 3293184,
+        "after_delta_bytes": 3293184,
+        "disk_bytes": 11669504,
+        "disk_bytes_per_call": 1166.9504
+      }
+    },
+    "open_runs": {
+      "open_runs": 32,
+      "load_average": [
+        3.28,
+        2.57,
+        2.45
+      ],
+      "rss_before_bytes": 36601856,
+      "rss_while_open_bytes": 36831232,
+      "rss_after_close_bytes": 36847616,
+      "added_bytes": 229376,
+      "bytes_per_open_run": 7168.0
+    }
+  },
+  "mcp": {
+    "samples": 40,
+    "baseline": {
+      "count": 40,
+      "p50_ms": 0.1457915,
+      "p95_ms": 0.17197854999999998,
+      "p99_ms": 0.19869325999999998,
+      "ci95_p50_ms": [
+        0.14071865,
+        0.154042
+      ],
+      "ci95_p95_ms": [
+        0.16241570374999997,
+        0.210458
+      ]
+    },
+    "observe": {
+      "count": 40,
+      "p50_ms": 24.0000625,
+      "p95_ms": 27.656572899999997,
+      "p99_ms": 27.852093,
+      "ci95_p50_ms": [
+        23.428,
+        24.9905835
+      ],
+      "ci95_p95_ms": [
+        25.13495175,
+        27.872958
+      ]
+    },
+    "guard": {
+      "count": 40,
+      "p50_ms": 25.909833499999998,
+      "p95_ms": 39.64421279999998,
+      "p99_ms": 48.68235112,
+      "ci95_p50_ms": [
+        24.905541,
+        28.912375
+      ],
+      "ci95_p95_ms": [
+        28.412917,
+        49.621
+      ]
+    },
+    "added_observe": {
+      "count": 2,
+      "p50_ms": 25.669432674999996,
+      "p95_ms": 27.3030781825,
+      "p99_ms": 27.4482911165,
+      "ci95_p50_ms": [
+        23.854270999999997,
+        27.48459435
+      ],
+      "ci95_p95_ms": [
+        23.854270999999997,
+        27.48459435
+      ]
+    },
+    "added_guard": {
+      "count": 2,
+      "p50_ms": 32.61813812499999,
+      "p95_ms": 38.786824637499976,
+      "p99_ms": 39.335152327499976,
+      "ci95_p50_ms": [
+        25.764041999999996,
+        39.47223424999998
+      ],
+      "ci95_p95_ms": [
+        25.764041999999996,
+        39.47223424999998
+      ]
+    },
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "calls": 40
+  },
+  "receipts": {
+    "samples": 12,
+    "scenarios": {
+      "small": {
+        "calls_per_run": 1,
+        "message_words": 1,
+        "count": 12,
+        "p50_ms": 1.5703545,
+        "p95_ms": 1.7826625,
+        "p99_ms": 1.8307325000000003,
+        "ci95_p50_ms": [
+          1.451771,
+          1.712125
+        ],
+        "ci95_p95_ms": [
+          1.574625,
+          1.84275
+        ]
+      },
+      "long": {
+        "calls_per_run": 40,
+        "message_words": 240,
+        "count": 12,
+        "p50_ms": 16.951583499999998,
+        "p95_ms": 17.10390855,
+        "p99_ms": 17.14284811,
+        "ci95_p50_ms": [
+          16.909125000000003,
+          17.032666499999998
+        ],
+        "ci95_p95_ms": [
+          16.9315,
+          17.152583
+        ]
+      }
+    },
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "store_throughput": {
+    "backend": "sqlite",
+    "calls": 80,
+    "events": 242,
+    "guarded_writes": 80,
+    "events_per_second": 129.94563041212996,
+    "guarded_writes_per_second": 42.95723319409255,
+    "wall_seconds": 1.862317334045656,
+    "p50_ms": 22.772478999999997,
+    "p95_ms": 28.06489795,
+    "load_average": [
+      3.09,
+      2.54,
+      2.44
+    ],
+    "postgres": {
+      "status": "not_assessed",
+      "reason": "PLOTARMOR_TEST_POSTGRES is not set."
+    },
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "show_queries": {
+    "10": {
+      "runs": 10,
+      "list": {
+        "calls": 3,
+        "p50_ms": 3.505208,
+        "p95_ms": 4.1826083,
+        "address": "/v1/passports"
+      },
+      "report": {
+        "calls": 3,
+        "p50_ms": 1.040958,
+        "p95_ms": 1.1117205,
+        "address": "/v1/runs/{run_id}/result"
+      }
+    },
+    "1000": {
+      "runs": 1000,
+      "list": {
+        "calls": 3,
+        "p50_ms": 292.441791,
+        "p95_ms": 292.9233666,
+        "address": "/v1/passports"
+      },
+      "report": {
+        "calls": 3,
+        "p50_ms": 1.063916,
+        "p95_ms": 1.2654413,
+        "address": "/v1/runs/{run_id}/result"
+      }
+    },
+    "10000": {
+      "runs": 10000,
+      "list": {
+        "calls": 3,
+        "p50_ms": 3094.54525,
+        "p95_ms": 3223.609525,
+        "address": "/v1/passports"
+      },
+      "report": {
+        "calls": 3,
+        "p50_ms": 0.960667,
+        "p95_ms": 1.2229414,
+        "address": "/v1/runs/{run_id}/result"
+      }
+    },
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "rehearsal": {
+    "status": "measured",
+    "source": "rehearsal-deepseek-1214",
+    "subjects": {
+      "raw": {
+        "status": "measured",
+        "paired": 150,
+        "elapsed_added_ms": {
+          "median": 0.0,
+          "p95": 0.0,
+          "ci95_median": [
+            0.0,
+            0.0
+          ],
+          "ci95_p95": [
+            0.0,
+            0.0
+          ]
+        },
+        "cost_added_microusd": {
+          "median": 0.0,
+          "p95": 0.0,
+          "ci95_median": [
+            0.0,
+            0.0
+          ],
+          "ci95_p95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "observe": {
+        "status": "measured",
+        "paired": 150,
+        "elapsed_added_ms": {
+          "median": 3.0,
+          "p95": 154.70000000000016,
+          "ci95_median": [
+            1.0,
+            8.0
+          ],
+          "ci95_p95": [
+            107.20000000000005,
+            226.61250000000115
+          ]
+        },
+        "cost_added_microusd": {
+          "median": 0.0,
+          "p95": 0.0,
+          "ci95_median": [
+            0.0,
+            0.0
+          ],
+          "ci95_p95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "guard": {
+        "status": "measured",
+        "paired": 135,
+        "elapsed_added_ms": {
+          "median": 51.0,
+          "p95": 5643.2,
+          "ci95_median": [
+            37.949999999999996,
+            70.0
+          ],
+          "ci95_p95": [
+            2107.699999999987,
+            5928.0
+          ]
+        },
+        "cost_added_microusd": {
+          "median": 0.0,
+          "p95": 0.0,
+          "ci95_median": [
+            0.0,
+            0.0
+          ],
+          "ci95_p95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "full": {
+        "status": "measured",
+        "paired": 135,
+        "elapsed_added_ms": {
+          "median": 54.0,
+          "p95": 5641.599999999999,
+          "ci95_median": [
+            43.95,
+            78.29999999999973
+          ],
+          "ci95_p95": [
+            2446.6174999999894,
+            5981.0
+          ]
+        },
+        "cost_added_microusd": {
+          "median": 0.0,
+          "p95": 0.0,
+          "ci95_median": [
+            0.0,
+            0.0
+          ],
+          "ci95_p95": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "machine": {
+      "commit": "805fbb941a6c0b70cd1817d20533c127eeaeac00",
+      "date_utc": "2026-12-29T12:04:15.170238+00:00",
+      "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+      "processor": "arm",
+      "python": "3.13.15",
+      "python_implementation": "CPython",
+      "cpu_count": 15,
+      "load_average": [
+        2.92,
+        2.53,
+        2.44
+      ]
+    }
+  },
+  "budget": [
+    {
+      "check": "read in observe mode, added p95",
+      "measured": 0.19672564999999997,
+      "budget": 2.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write in observe mode, added p95",
+      "measured": 0.18276045,
+      "budget": 2.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write in guard mode with SQLite claims, added p95",
+      "measured": 37.05388685,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "not met"
+    },
+    {
+      "check": "repeated write answered from record, added p95",
+      "measured": 0.43575410000000003,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write with read-back, added without tool read-back, p95",
+      "measured": 33.01903179999999,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "not met",
+      "note": "The tool read-back is time of the user's system and is excluded here."
+    },
+    {
+      "check": "tool read-back alone, p95",
+      "measured": 0.002708,
+      "budget": null,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "Time of the user's system. It is not PlotArmor overhead."
+    },
+    {
+      "check": "write per run, added total p95",
+      "measured": 5.878121449999999,
+      "budget": null,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "One run has opening, 10 read calls, closing, record read and check_run."
+    },
+    {
+      "check": "guarded write with service in the same region, p95",
+      "measured": null,
+      "budget": 40.0,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "This harness uses local stores only and measures no service."
+    },
+    {
+      "check": "memory per open run",
+      "measured": 7168.0,
+      "budget": 1048576,
+      "unit": "bytes",
+      "status": "met",
+      "note": "Measured with 32 open runs in a fresh process."
+    }
+  ],
+  "model_cost": {
+    "added_model_calls": 0,
+    "added_usd": 0.0,
+    "basis": "The runtime and Shield modules make no model or network calls. They use local code and local SQLite stores only."
+  },
+  "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O"
+}

@@ -10,6 +10,15 @@ BUDGET_SERVICE_MS = 40.0
 BUDGET_OPEN_RUN_BYTES = 1_048_576
 
 
+class BudgetError(AssertionError):
+    """A measured value exceeds the explicit overhead budget."""
+
+
+def verify_budget(measured: float, budget: float, *, label: str) -> None:
+    if measured > budget:
+        raise BudgetError(f"{label}: p95 {measured} exceeds budget {budget}")
+
+
 def _status(measured: float | None, budget: float | None) -> str:
     if measured is None or budget is None:
         return "not assessed"
