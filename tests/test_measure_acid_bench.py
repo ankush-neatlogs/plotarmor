@@ -421,6 +421,7 @@ class GradeTest(unittest.TestCase):
                     runner.main()
             self.assertTrue(Path(folder, "runs", "deepseek-1214.ledger.jsonl").is_file())
 
+    def test_partial_run_cannot_switch_ledger_or_silently_adopt_a_budget(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             out = root / "runs" / "deepseek-1214" / "plain" / "r1"

@@ -12,7 +12,7 @@ Written on 29 December 2026, before any of these runs. The plan itself is data: 
 | ACID-Bench | 156: 52 scenarios, three repeats | $4,000 | $20 |
 | tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $6,000, and $20 for the customer | $30, with the customer |
 
-Claude Haiku 5.5 and Qwen3.8 Flash run SafeRetry-Bench too, as with the first Shield: the same 300 runs a side, $5 each, through OpenRouter.
+Qwen3.8 Flash runs SafeRetry-Bench too, as with the first Shield: the same 300 runs a side, $5, through OpenRouter. The plan has the same row for Claude Haiku 5.5. It starts only if Ankush releases it: until then `measurements/openrouter.py` refuses every Claude model.
 
 - **Two sides:** without PlotArmor, and with it in guard mode. Both start together, so a change of the provider meets both. Both are new. No side is taken from the first runs. This holds for every row but one:
 - **The one row with a single new side:** SafeRetry with declarations version 2 (BENCH-098) runs only with PlotArmor. It is compared with the side without PlotArmor of version 1, which is stored and ran earlier, at worst on another day. A change of the provider in between would look like an effect of PlotArmor. The report says so, and this row is never the headline.
@@ -51,7 +51,7 @@ One command starts both sides of one benchmark, the second ten seconds after the
 
 A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it ends. A second one through the same provider is refused and starts nothing. A run with another runner takes the same file, or it must wait. Reviewers on Astra use this gateway too, without the lock: keep them few while Astra runs.
 
-**The order:** SafeRetry with all four models first, because it is complete after about 20 minutes for each. Then the benchmark of the whole product, then tau2. ACID only if there is time. If the pin comes later than 10:00 IST, only SafeRetry runs.
+**The order:** SafeRetry with every model first, because it is complete after about 20 minutes for each. Then the benchmark of the whole product, then tau2. ACID only if there is time. If the pin comes later than 10:00 IST, only SafeRetry runs.
 
 ```sh
 .venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS --try      # the small trial, then look at it
@@ -62,7 +62,7 @@ A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it end
 .venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS
 ```
 
-The same six commands with `deepseek-1214` in place of `astra`. Then the first two with `haiku`, and after them with `qwen`: they share the lock of OpenRouter with DeepSeek, so they run one after the other.
+The same six commands with `deepseek-1214` in place of `astra`. Then the first two with `qwen`, and with `haiku` if it is released: they share the lock of OpenRouter with DeepSeek, so they run one after the other.
 
 - **After each trial** check: both sides ended with 0; the logs in `$EXT/logs` name the right model; the ledger has one `settle` for each `reserve`. The trial of SafeRetry is 8 runs a side that count and are not repeated. The trials of ACID and tau2 are kept apart and never count.
 - **If one side ends with anything but 0, the other one is ended too:** half a comparison is no result and costs money. What has run stays, as "not complete".
