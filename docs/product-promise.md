@@ -203,7 +203,7 @@ A Production PASS does not certify a version. Every Production report shows the 
 
 ### Gap for the parent to decide
 
-No gate clearly proves the Production promise on live traffic. G3 runs in staging, and G4 names only guard mode. **Proposal 14:** G4 also checks Prod-1 to Prod-5 on the design partner's live runs. If accepted, add G4 to those claims and to the promise. Until then, the promise is stated as proven in staging only. Live access, and any data leaving Neatlogs, need human approval.
+No gate clearly proves the Production promise on live traffic. G3 runs in staging, and G4 names only guard mode. **Proposal 14:** G4 also checks Prod-1 to Prod-5 on the design partner's live runs. If accepted, add G4 to those claims and to the promise. Until then, it may be stated as proven in staging only, once G3 has passed there. Staging does not exist yet, so today the Production promise is not proven anywhere. Live access, and any data leaving Neatlogs, need human approval.
 
 ### Checks on this note
 
