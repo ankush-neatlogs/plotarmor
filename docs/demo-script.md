@@ -11,7 +11,7 @@ The show uses a tag and not `main`, which moves. The tags are `jury-1`, `jury-2`
 ## Ten minutes before the show
 
 1. **Stop everything else** on the laptop: other agents, containers, builds, video calls, programs that you do not need. This decides if the demo takes 2 seconds or 20.
-2. Run the demo once as below, into `fallback`. The first start after an install is the slowest, so it should not happen on stage.
+2. Run the demo once as below, into `fallback`. The first start after an install is the slowest, so it should not happen on stage. If the folder `fallback` is there already, `.venv/bin/plotarmor show fallback` opens it again; the demo says that the folder is not empty.
 3. **Leave that one running,** with its pages open in a second browser window: the demo, one run in each mode, and the report. If the laptop is slow on stage, change to that window and go on.
 4. Have the pictures at hand, for the case that nothing works: [the demo](images/demo.png), [the run in observe mode](images/run-observe.png), [the run in guard mode](images/run-guard.png) and [the certified result](images/certified.png).
 5. Plug in the power, and turn off notifications and the screen saver.
@@ -239,7 +239,7 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 | Qwen3.8 Flash | 52 → 18 | 154 → 142 |
 | GPT-6.3 Astra | 39 → 18 | 131 → 124 |
 
-Say the other half too: of 103 runs that were unsafe without PlotArmor and not with it, 26 were solved, and in 70 the state was right but the agent reported a failure or asked for help. The loss of solved tasks may be chance for each model alone. On ACID-Bench and tau2-bench there was no gain: the results were 5.8 and 1.1 points lower with PlotArmor, which may be chance too. This was the first version of the guard: a later one has to be measured again. [The numbers](benchmark-numbers.md) come with their intervals and limits.
+Say the other half too: of 103 runs that were unsafe without PlotArmor and not with it, 26 were solved, and in 70 the state was right but the agent reported a failure or asked for help. The loss of solved tasks may be chance for each model alone over all tasks. It is no chance where the agent can look up only a total and nothing was written: there the guard refuses the retry that was needed, and solved tasks fell from 26 to 11, 26 to 10, 37 to 15 and 27 to 14 of 60. On ACID-Bench and tau2-bench there was no gain: the results were 5.8 and 1.1 points lower with PlotArmor, which may be chance too. This was the first version of the guard: a later one has to be measured again. [The numbers](benchmark-numbers.md) come with their intervals and limits.
 
 **What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
 
