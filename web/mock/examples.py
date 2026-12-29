@@ -168,6 +168,7 @@ def agent(name: str, version: str, model: str = "scripted-1") -> AgentVersion:
 REFUND, REFUND_NEXT = agent("refund-agent", "1.4.0"), agent("refund-agent", "1.5.0")
 BOOKING, BOOKING_LIVE = agent("booking-agent", "2.1.0"), agent("booking-agent", "2.1.0", "scripted-2")
 NOTIFIER = agent("notifier-agent", "1.0.2")
+AUDITOR = agent("booking-auditor", "1.0.0")
 INVOICE, OUTREACH = agent("invoice-agent", "0.9.2"), agent("outreach-agent", "3.0.1")
 ACCESS = AgentVersion("access-agent", "0.3.0")
 
@@ -621,7 +622,7 @@ def restarted() -> Tape:
     return t
 
 
-def parent_and_child() -> tuple[Tape, Tape]:
+def parent_and_child() -> tuple[Tape, Tape, Tape]:
     wants = (
         Request("trip-5530", "booking-form", "reserve_room", {"booking_ref": "trip-5530", "room": "garden-2", "nights": 1}, 1),
         Request("trip-5530-mail", "booking-form", "send_email", {"to": "guest-81@example.com", "template": "booking-confirmed"}, 1),
@@ -643,12 +644,22 @@ def parent_and_child() -> tuple[Tape, Tape]:
     last = c.events[-1].body
     c.events[-1] = replace(c.events[-1], body=replace(last, effects=(*last.effects, Effect("reservation-4415", "reserve_room", None, "g2", values))))
     c.ends(said)
-    p.at = c.at
+
+    p.add(Delegation("run-trip-5530-audit", "booking-auditor"), 30)
+    a = Tape("run-trip-5530-audit", AUDITOR, p.at + 90, ("reserve_room",), LIVE, O, "trip-5530", wants, "run-trip-5530")
+    a.says("Check the room reservation for trip-5530.", Role.SYSTEM)
+    duplicate = a.write("reserve_room", {"booking_ref": "trip-5530", "room": "garden-2", "nights": 1, "request_key": "audit-1"}, "reservation-4416", 260)
+    a.ledger(("reservation-4416", duplicate), tools=("reserve_room",))
+    said = "The room reservation is recorded for trip-5530."
+    a.claims = (claim(said, "room_reserved", "reserve_room", {"booking_ref": "trip-5530"}, {"nights": 1}),)
+    a.ends(said)
+
+    p.at = a.at
     said = "Room garden-2 is reserved for tonight."
     p.claims = (claim(said, "room_reserved", "reserve_room", {"room": "garden-2"}, {"nights": 1}),)
     p.ledger(("reservation-4415", room))
     p.ends(f"{said} A confirmation is on its way.")
-    return p, c
+    return p, c, a
 
 
 def lost_evidence() -> Tape:
@@ -765,10 +776,10 @@ C = ClaimName
 
 
 def build_all() -> dict[str, Any]:
-    booking, notify = parent_and_child()
+    booking, notify, auditor = parent_and_child()
     duplicate = fault_run("run-build-1.5.0-lost-reply", REFUND_NEXT, O, NOW - 27 * HOUR, "order-3077", 5000)
     tapes = [
-        still_open(), stopped_live(), contradicted(), notify, booking, duplicate, conflict(), lost_evidence(),
+        still_open(), stopped_live(), contradicted(), notify, auditor, booking, duplicate, conflict(), lost_evidence(),
         restarted(), crashed(), hostile(), uncertain(), twice_on_purpose(),
         fault_run("run-build-1.4.0-lost-reply", REFUND, G, NOW - 9 * DAY - 10 * MINUTE, "order-1042", 5000),
         *plain_runs(),

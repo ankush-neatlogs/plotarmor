@@ -12,6 +12,15 @@ export const MAX_EVENT_PAGES = 50; // 10,000 events, about 2,000 calls. A longer
 
 type Events = { readonly events: readonly Event[]; readonly more: boolean };
 
+export type WorkRecord = {
+  readonly run_id: string;
+  readonly passport: import("./types.ts").Passport | null;
+  readonly events: readonly Event[];
+  readonly missing: boolean;
+};
+
+export type Work = readonly WorkRecord[];
+
 async function readEvents(run: string, signal: AbortSignal): Promise<Events> {
   const events: Event[] = [];
   let cursor: string | undefined;
@@ -22,6 +31,40 @@ async function readEvents(run: string, signal: AbortSignal): Promise<Events> {
     cursor = next_cursor;
   }
   return { events, more: true };
+}
+
+async function readWork(run: string, signal: AbortSignal): Promise<Work> {
+  const records: WorkRecord[] = [];
+  const queue = [run];
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const runId = queue.shift()!;
+    if (seen.has(runId)) continue;
+    seen.add(runId);
+    let passport: import("./types.ts").Passport;
+    try {
+      passport = await api.passport(runId, signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === "not_found") {
+        records.push({ run_id: runId, passport: null, events: [], missing: true });
+        continue;
+      }
+      throw error;
+    }
+    let events: readonly Event[] = [];
+    let missing = false;
+    try {
+      events = (await readEvents(runId, signal)).events;
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === "not_found") missing = true;
+      else throw error;
+    }
+    records.push({ run_id: runId, passport, events, missing });
+    if (passport.parent_run_id) queue.push(passport.parent_run_id);
+    queue.push(...passport.child_run_ids);
+    queue.push(...events.flatMap((event) => event.body.kind === "delegation" ? [event.body.child_run_id] : []));
+  }
+  return records;
 }
 
 export const queries = {
@@ -49,6 +92,10 @@ export const queries = {
   result: (run: string) => queryOptions({ queryKey: ["run", run, "result"], queryFn: ({ signal }) => api.result(run, signal) }),
   receipts: (run: string) =>
     queryOptions({ queryKey: ["run", run, "receipts"], queryFn: ({ signal }) => api.receipts(run, signal) }),
+  work: (run: string) => queryOptions({
+    queryKey: ["run", run, "work"],
+    queryFn: ({ signal }) => readWork(run, signal),
+  }),
   newestActions: () => queryOptions({ queryKey: ["actions"], queryFn: ({ signal }) => api.actions(signal) }),
   assessments: (cursor?: string, limit = MOST) =>
     queryOptions({ queryKey: ["assessments", cursor, limit], queryFn: ({ signal }) => api.assessments(cursor, limit, signal) }),
