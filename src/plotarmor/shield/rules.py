@@ -35,7 +35,7 @@ from plotarmor.schema import (
     TotalRead,
     sha256_of,
 )
-from plotarmor.schema.action import NEVER_MS, clearly_same, normal
+from plotarmor.schema.action import NEVER_MS, normal
 from plotarmor.schema.base import copy_json
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
@@ -545,7 +545,7 @@ class Ending:
 def after_answer(action: ExternalAction, tool: ToolDef, result: Any) -> Ending:
     """Only an answer that looks like the tool's own, and is about the thing of the call, proves the write.
     One of a tool with a job proves no more than that the job has started."""
-    if not is_about(action, result):
+    if not action.fits_answer(result):
         return Ending(ActionState.UNCERTAIN, about_another=True)
     if tool.job is not None:
         job_id = _effect_id(result, tool.job.id_field)
@@ -556,18 +556,6 @@ def after_answer(action: ExternalAction, tool: ToolDef, result: Any) -> Ending:
     if not _fits(tool, result) or (tool.effect_id_field is not None and effect_id is None):
         return Ending(ActionState.UNCERTAIN)
     return Ending(ActionState.DONE, effect_id, to_store(tool, result))
-
-
-def is_about(action: ExternalAction, result: Any) -> bool:
-    """Whether each identity field that the answer has is clearly that of the call. A field that is null
-    or not there says nothing. Only the fields of the answer itself count, and not what is inside them."""
-    if not isinstance(result, Mapping):
-        return True
-    try:
-        shown = {name: result.get(name) for name in action.identity}
-        return all(value is None or clearly_same(value, action.identity[name]) for name, value in shown.items())
-    except Exception:  # noqa: BLE001 - it is the tool's own object, and nobody could look at all of it
-        return False
 
 
 def after_error(action: ExternalAction, tool: ToolDef, error: BaseException) -> Ending:

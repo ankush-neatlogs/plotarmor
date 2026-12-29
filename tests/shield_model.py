@@ -17,7 +17,7 @@ import heapq
 import itertools
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from plotarmor.interfaces import (
@@ -440,9 +440,6 @@ class World:
         )
         arguments = {"order_id": caller.order, "amount_minor": caller.amount, "note": caller.call_id}
         definition = self.tools[caller.tool]
-        if not self.trouble and definition.job and definition.job.wait_ms == 0:
-            # The final call must allow a status lookup. A zero budget forbids even starting one.
-            definition = replace(definition, job=replace(definition.job, wait_ms=None))
         tool = Tool(
             definition,
             lambda **_: None,

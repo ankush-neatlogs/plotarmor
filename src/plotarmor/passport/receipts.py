@@ -77,7 +77,7 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
                 state, effect_id, confirmed = ActionState.DONE, effect.id, ConfirmedBy.READ_BACK
                 refs.append(_cite(event, f"body.effects.{i}"))
             elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:
-                if _says_so(tools[call.tool], found[1]):
+                if _says_so(action, tools[call.tool], found[1]):
                     state, effect_id, confirmed = ActionState.DONE, found[1].effect_id, ConfirmedBy.RESPONSE
                     refs.append(_cite(found[0], "body"))
         out.append(
@@ -89,12 +89,14 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
     return tuple(out)
 
 
-def _says_so(tool: ToolDef, result: ToolResult) -> bool:
-    """As the Shield sees it: an answer without the id that the tool promises proves no write, and neither
-    does one that only accepts a job."""
+def _says_so(action: ExternalAction, tool: ToolDef, result: ToolResult) -> bool:
+    """As the Shield sees it: an answer about another thing proves no write, nor does one without the id that
+    the tool promises, or one that only accepts a job. What was not recorded may name another thing."""
     if tool.job is not None or result.status is not ResultStatus.OK:
         return False
     schema, answer = tool.output_schema, result.result
+    if answer is None or not all(map(answer.has, action.identity)) or not action.fits_answer(answer.value):
+        return False
     if schema is not None:
         if answer is None or unsupported(schema) or mismatches(schema, answer.value):
             return False

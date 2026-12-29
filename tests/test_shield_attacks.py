@@ -16,12 +16,15 @@ from typing import Any
 from unittest import mock
 
 from plotarmor.interfaces import JobState, JobStatus, ToolError, ToolTimeout, WriteRefused
+from plotarmor.passport import action_receipts
+from plotarmor.runtime import Armor
 from plotarmor.schema import (
     FAULT_ERRORS,
     ActionState,
     ConfirmedBy,
     Decision,
     ErrorMeaning,
+    Job,
     OtherWriters,
     ReadBack,
     Request,
@@ -29,6 +32,7 @@ from plotarmor.schema import (
 )
 from plotarmor.shield import SqliteActionStore, sqlite
 from plotarmor.shield.messages import may_be_declared
+from tests.runtime_support import MemoryEvents
 from tests.test_shield import REFUND, World
 from tests.test_shield_jobs import Warehouse
 from tests.test_shield_totals import TOP_UP, Phones
@@ -189,6 +193,60 @@ class RefundTest(Case):
             self.assertEqual("Nothing is left to do about it" in str(refused.exception), last)
 
 
+    def test_a_correction_reads_again_if_the_last_read_was_a_moment_early(self) -> None:
+        """Nothing was written, and the first call is long over. A store that answers a little later, as over
+        the service, must not turn that into a refusal."""
+        for late_ms in (5, 15, 20, 40, 200):
+            with self.subTest(late_ms=late_ms):
+                self.setUp()
+                store, world, claims = self.world.store, self.world, []
+
+                class Slow:
+                    def __getattr__(self, name: str, late_ms: int = late_ms, claims: list[int] = claims) -> Any:
+                        def ask(*args: Any, **more: Any) -> Any:
+                            answer = getattr(store, name)(*args, **more)
+                            if name == "claim":
+                                claims.append(1)
+                                world.now += 0.005 if len(claims) < 3 else late_ms / 1000
+                            return answer
+
+                        return ask
+
+                world.store = Slow()
+                chain = world.chain()
+                self.assertEqual(self.say(chain, "call-1", self.boom), "card_declined")
+                self.assertEqual(self.say(chain, "call-2", amount_minor=4_000)["amount_minor"], 4_000)
+                self.assertEqual(len(world.ledger), 1)
+
+
+class ReceiptTest(unittest.TestCase):
+    """The receipt of a write and the Shield hear the same answer, and must not disagree about it."""
+
+    def test_an_answer_about_another_order_is_no_receipt(self) -> None:
+        answers: tuple[tuple[Any, bool], ...] = (
+            ("order-1", True), (" order-1 ", True), (None, True), ("order-2", False), ("ORDER-1", False), (1, False), (2**60, False),
+        )  # fmt: skip
+        for shown, proven in answers:
+            with self.subTest(shown=shown), tempfile.TemporaryDirectory() as folder:
+                store = SqliteActionStore(Path(folder, "claims.db"))
+                self.addCleanup(store.close)
+                armor = Armor("agent", "1", events=MemoryEvents(), actions=store, mode="guard", store_timeout=30)
+
+                def create_refund(order_id: str, shown: Any = shown) -> dict[str, Any]:
+                    return {"refund_id": "refund-1", "order_id": shown}
+
+                tool = armor.tool(
+                    create_refund, side_effect="write", identity_fields="order_id", effect_id_field="refund_id", timeout_ms=10
+                )
+                with armor.run(task_id="ticket-1") as run:
+                    tool("order-1")
+                (receipt,) = action_receipts(armor.read(run.id))
+                (slot,) = store.find("local", "default", receipt.action.key)
+                self.assertEqual(receipt.state, slot.state)
+                self.assertEqual(receipt.state, ActionState.DONE if proven else ActionState.UNCERTAIN)
+                self.assertEqual(receipt.effect_id, "refund-1" if proven else None)
+
+
 class AdviceTest(Case):
     """Whoever follows the advice must not get two refunds."""
 
@@ -196,6 +254,7 @@ class AdviceTest(Case):
         *(code for code, meaning in FAULT_ERRORS.items() if meaning is ErrorMeaning.UNKNOWN),
         "ConnectionResetError", "ReadTimeout", "ETIMEDOUT", "ECONNRESET", "socket_closed", "RuntimeError", "Exception",
         "internal_error", "HTTP_502", "ServiceUnavailable", "request_aborted", "BrokenPipeError", "OSError",
+        "ReadError", "WriteError", "OperationalError",
     )  # fmt: skip
 
     def after(self, code: str) -> tuple[list[str], str]:
@@ -315,6 +374,25 @@ class JobTest(Case):
         self.assertEqual(self.say(self.world.chain(), "call-9"), {"job": "J-1", "state": "queued"})
         slot = self.warehouse.slots()[0]
         self.assertEqual((slot.state, slot.effect_id), (ActionState.DONE, "P-1"))
+
+    def test_a_correction_waits_no_longer_than_the_owner_allows(self) -> None:
+        job = Job("job", timeout_ms=600_000, wait_ms=1_000)
+        self.warehouse.tool = replace(self.warehouse.tool, job=job)
+
+        def boom() -> Any:
+            raise ToolError("too_many", "no")
+
+        chain = self.world.chain()
+        self.assertEqual(self.say(chain, "call-1", boom), "too_many")
+        before = self.world.now
+        with mock.patch("plotarmor.chain.time.sleep", self.world.sleep), self.assertRaises(WriteRefused) as refused:
+            chain.call(self.world.invocation("call-2", {"boxes": 3}, "ticket-1"))
+        self.assertLess(self.world.now - before, 1.5)
+        self.assertEqual(refused.exception.code, Decision.REFUSE_CONFLICT)
+        self.assertRegex(str(refused.exception), r"Call again in 11 minutes: then PlotArmor looks once more, and lets this one")
+        self.world.now += 11 * 60
+        self.assertEqual(self.say(chain, "call-3", boxes=3), {"job": "J-1", "state": "queued"})
+        self.assertEqual(self.warehouse.calls, 1)
 
     def test_a_job_that_was_accepted_for_another_order(self) -> None:
         self.warehouse.tool = replace(self.warehouse.tool, read_back=None)

@@ -240,7 +240,9 @@ class JobTest(unittest.TestCase):
                 settle(
                     store, "org-1", "project-1", record.action_key, 1, happened=True, person="Ana", reason="I looked",
                 )  # fmt: skip
-                self.assertEqual(self.world.call("call-3"), {"job": "J-1", "state": "queued"})
+                # Ana may have packed it by hand, so the answer that accepted the job is not about it.
+                self.assertIn("is already done", self.refused(DONE, "call-3"))
+                self.assertEqual(self.world.calls, 1)
 
     def test_two_are_wanted_and_one_of_them_failed(self) -> None:
         """The first job is at work. A third call must not be told so: it is for the one that failed."""
@@ -440,16 +442,18 @@ class JobEvidenceTest(unittest.TestCase):
         w.ends("J-1", JobState.FAILED)
         self.assertEqual(w.call("after")["job"], "J-2")
 
-    def test_zero_budget_does_not_start_a_status_call(self) -> None:
+    def test_who_does_not_want_to_wait_still_asks(self) -> None:
         w = self.world
         w.tool = replace(PACK, job=Job("job", 60_000, wait_ms=0))
-        w.call()
+        first, before = w.call(), w.now
+        self.assertEqual(w.call("while-at-work"), first)
+        w.ends("J-1", JobState.UNKNOWN)
+        with self.assertRaisesRegex(WriteRefused, "Call it again with the same values in 6[0-9] seconds"):
+            w.call("nobody-knows")
         w.ends("J-1", JobState.FAILED)
-        with self.assertRaises(WriteRefused):
-            w.call("repeat")
-        self.assertEqual((w.last.decision, w.calls, w.asked), (UNCERTAIN, 1, []))
-        w.tool = PACK
-        self.assertEqual(w.call("later")["job"], "J-2")
+        self.assertEqual(w.call("failed")["job"], "J-2")
+        self.assertLess(w.now - before, 1)
+        self.assertEqual((w.calls, w.asked), (2, ["J-1"] * 3))
 
     def test_a_status_with_a_deadline_has_the_callers_context(self) -> None:
         w = self.world

@@ -84,7 +84,7 @@ def write_name(slot: ActionRecord) -> str:
 # error as "no_effect" gets it twice.
 _SAYS_NOTHING = re.compile(
     "time.?d?.?out|timeout|connect|network|socket|reset|clos|abort|cancel|interrupt|crash|kill|partial|pipe|eof|broken"
-    "|unavailable|gateway|internal|server|unknown|retry|lost|child|agent|io.?error|os.?error|runtime.?error|5[0-9][0-9]"
+    "|read.?error|write.?error|operational|unavailable|gateway|internal|server|unknown|retry|lost|child|agent|io.?error|os.?error|runtime.?error|5[0-9][0-9]"
     "|^(base)?(exception|error)$",
     re.IGNORECASE,
 )
@@ -191,7 +191,12 @@ def _why(
         out = [f"This call did not run, because it has another {' and '.join(differs) or _or(action.content)}."]
         # Of a write that nothing can settle, looking once more says no more.
         settles = not any(slot.attempt.never_settles for slot, _ in earlier if slot.state is not ActionState.DONE)
-        if in_doubt and can_look and settles:
+        if in_doubt and again_in_ms is not None:
+            out.append(
+                f"The earlier call ended with an error and may still be at work. Call again {_when(again_in_ms)}: then "
+                "PlotArmor looks once more, and lets this one through if nothing was written."
+            )
+        elif in_doubt and can_look and settles:
             out.append(
                 "Do not try other values. Call it again with the same values as the first time: then PlotArmor "
                 "looks once more, and does it if it was not done. Nothing is done twice."

@@ -263,7 +263,7 @@ class DecisionTest(ShieldCase):
     def test_a_mistake_of_ours_after_the_write_does_not_reach_the_agent(self) -> None:
         """Nobody looked at the answer, so it is unclear, and the write is not made again."""
         self.world.tool = replace(REFUND, read_back=None)
-        with mock.patch("plotarmor.shield.rules.is_about", side_effect=RuntimeError("broken Shield")):
+        with mock.patch("plotarmor.schema.ExternalAction.fits_answer", side_effect=RuntimeError("broken Shield")):
             self.assertEqual(self.world.call()["refund_id"], "refund-1")
         self.assertTrue(self.world.slots()[0].attempt.never_settles)
         self.refused(UNCERTAIN, "call-2")

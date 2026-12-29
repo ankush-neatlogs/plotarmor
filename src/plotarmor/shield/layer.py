@@ -63,6 +63,7 @@ _logger = logging.getLogger("plotarmor.shield")
 
 FIRST_PAUSE = 0.05  # seconds between two looks at a write that another call is making
 LONGEST_PAUSE = 1.0
+ONE_QUESTION_MS = 1_000  # for the status of a job, if the owner does not want to wait at all
 
 
 class Shield:
@@ -164,10 +165,15 @@ class Shield:
                 freed, wait_until = self._free_empty_slots(job, claim, found, total, read_at)
                 if freed:
                     continue
-                if wait_until is not None:
-                    yield from self._wait_for(job, claim.record, wait_until)
+                if wait_until is None:
+                    return self._conflict(job, claim, found, total, read_at)
+                if job.now() < job.gives_up_at:
+                    # At least a moment, also if the last read was early by less than that.
+                    until = max(min(wait_until, job.gives_up_at), job.now() + 1)
+                    yield from self._wait_for(job, claim.record, until)
                     continue
-                return self._conflict(job, claim, found, total, read_at)
+                verdict = self._conflict(job, claim, found, total, read_at)
+                return replace(verdict, again_in_ms=max(0, wait_until - job.now()))
             if claim.outcome is ClaimOutcome.REPLAY:
                 return answer or _replay(claim, found)
             running = claim.record.state is ActionState.CLAIMED
@@ -267,7 +273,7 @@ class Shield:
             if status.state is JobState.FAILED:
                 self._store.finish(slot, ActionState.FAILED, job.now())
                 ended = True
-            elif status.state is JobState.SUCCEEDED and not rules.is_about(job.action, status.result):
+            elif status.state is JobState.SUCCEEDED and not job.action.fits_answer(status.result):
                 # Like such an answer of the tool. From now on nothing that this job says is about our write.
                 now = job.now()
                 over_at = max(slot.attempt.settles_at_ms - claim.now_ms, 0) + now
@@ -302,8 +308,8 @@ class Shield:
         read_at: int,
     ) -> tuple[bool, int | None]:
         """A call with other values comes after an error of the tool. Free each slot in doubt whose write did
-        not happen, by the same proof that lets a repeat write again. Also returns until when it is too
-        early to say, by our own clock."""
+        not happen, by the same proof that lets a repeat write again. Also returns when a new read can say
+        more, by our own clock: never None if this one was too early."""
         slots = [claim.record, *claim.others]
         mine = [slot for slot in slots if slot.action_key == claim.record.action_key]
         after_error = any(self._errors.get((s.action_key, s.slot), "timeout") != "timeout" for s in mine)
@@ -323,7 +329,7 @@ class Shield:
                 freed = self._store.finish(slot, ActionState.FAILED, job.now()) or freed
         if wait_until is not None:
             wait_until -= claim.now_ms - job.now() - 1
-        return freed, wait_until if wait_until is not None and wait_until > job.now() else None
+        return freed, wait_until
 
     def _conflict(
         self,
@@ -543,11 +549,14 @@ class _Job:
     read_at_store: int | None = None
     could_not_look: bool = False  # the target system was asked since then, and did not answer
     gives_up_at: float = field(init=False)  # it then stops waiting for a job
+    asks_until: float = field(init=False)  # and then no longer asks about one
     earlier: ActionRecord | None = None  # an attempt that may have made this write already
 
     def __post_init__(self) -> None:
         wait_ms = self.tool.job.wait_ms if self.tool.job else None
         self.gives_up_at = math.inf if wait_ms is None else self.now() + wait_ms
+        # "Do not wait" is no reason not to ask: a job at work would then look like one that nobody knows.
+        self.asks_until = self.now() + ONE_QUESTION_MS if wait_ms == 0 else self.gives_up_at
 
     def now(self) -> int:
         return int(self.clock() * 1000)
@@ -593,16 +602,16 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
 def _job_status(job: _Job, job_id: str) -> Generator[Step, Any, JobStatus]:
     status = job.call.tool.job_status
     unknown = JobStatus(JobState.UNKNOWN)
-    left = job.gives_up_at - job.now()
+    left = job.asks_until - job.now()
     if status is None or left <= 0:
         return unknown
     try:
         ask = status if math.isinf(left) else _limited_status(status, left / 1000)
         answer = yield from job.ask(ask, job_id)
-        return rules.check_status(job.tool, answer) if job.now() < job.gives_up_at else unknown
+        return rules.check_status(job.tool, answer) if job.now() < job.asks_until else unknown
     except TimeoutError:
         if not math.isinf(job.gives_up_at):
-            job.gives_up_at = job.now()
+            job.gives_up_at = job.asks_until = job.now()
     except Exception as exc:  # noqa: BLE001 - it is the owner's code
         _logger.warning("the status of a job of %s failed: %s", job.tool.name, type(exc).__name__)
     return unknown
@@ -715,8 +724,11 @@ _SAYS = {
 
 
 def _answer(record: ActionRecord) -> Payload | None:
-    """What a repeat gets: the stored result, or what the tool said when it accepted the job."""
-    return record.result or (record.job.answer if record.job else None)
+    """What a repeat gets: the stored result, or what the tool said when it accepted the job. A person who
+    has settled the write may have made it by hand, so then that answer is not about it."""
+    if record.result is None and record.job is not None and record.confirmed_by is not ConfirmedBy.PERSON:
+        return record.job.answer
+    return record.result
 
 
 def _replay(claim: Claim, found: _Found) -> _Verdict:

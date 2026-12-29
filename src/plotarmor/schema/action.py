@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -62,6 +63,18 @@ class ExternalAction(Record):
     @property
     def content_sha256(self) -> str:
         return sha256_of(self.content)
+
+    def fits_answer(self, answer: Any) -> bool:
+        """Whether each identity field that the answer of a tool has is clearly that of this action. If not,
+        the answer proves nothing about it. A field that is null or not there says nothing. Only the fields
+        of the answer itself count, and not what is inside them."""
+        if not isinstance(answer, Mapping):
+            return True
+        try:
+            shown = {name: answer.get(name) for name in self.identity}
+            return all(value is None or clearly_same(value, self.identity[name]) for name, value in shown.items())
+        except Exception:  # noqa: BLE001 - it is the tool's own object, and nobody could look at all of it
+            return False
 
     def validate(self) -> None:
         if not self.identity or any(value is None for value in self.identity.values()):

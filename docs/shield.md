@@ -133,7 +133,7 @@ If the tool only starts a job, declare [`job` and `job_status`](#when-the-tool-o
 
 ### When only a number can be read
 
-Some systems list no records and show only a number, such as the credit on a telephone card or the free places in a course. Then declare that number in place of a `read_back`:
+Some systems list no records and show only a number, such as the credit on a telephone card or the free places in a course. Then declare that number in place of a `read_back`.
 
 Save this as `try_total.py`. The system shows the credit of a card and no list of top-ups. Both first calls end with a timeout. The first one was made, and the second one got lost:
 
@@ -189,7 +189,6 @@ phone-2 gets {'credit': 15}
 
 Each card has 15, so each top-up was made once.
 
-
 `step_field` is the argument that says how far one write moves the number, and `step` a factor: `step=-1` for a write that takes something off. Without `step_field`, one write moves it by `step`, which is 1 for a count. `of` says whose number it is. If two tools move the same number, both must give the same name and the same `of`.
 
 PlotArmor reads the number before each write. If the answer is lost, it reads it again. Moved by exactly this step means that the write happened. Unchanged means that it did not, but only when the tool can no longer be at work. Anything else means that nobody knows, and the repeat is refused.
@@ -216,7 +215,7 @@ So use a number that changes for few other reasons, such as the total of all ref
 
 ### When the tool only starts a job
 
-Some tools answer at once with the id of a job, and the write happens later, or never. Then "accepted" is not "done". Declare the job, and a function that asks the system about it:
+Some tools answer at once with the id of a job, and the write happens later, or never. Then "accepted" is not "done". Declare the job, and a function that asks the system about it.
 
 Save this as `try_job.py`:
 
@@ -262,7 +261,6 @@ after it has succeeded: {'job_id': 'job-2'}
 2 jobs
 ```
 
-
 `Job` names the field of the answer that holds the id, and `timeout_ms` is **the longest time that a job can still be at work after it was accepted. If it is too short, a write can happen twice.** When the agent calls again, PlotArmor asks the system first:
 
 | The system says | The repeat |
@@ -274,9 +272,15 @@ after it has succeeded: {'job_id': 'job-2'}
 
 If the answer that names the job got lost, nobody can ask for it, and only a `read_back` or a `total` can tell. A repeat then waits until the job must be over. With `wait_ms` it waits no longer than that: it is refused, and the text says when to call again. Without `wait_ms` it waits as long as it takes, so set it if your agent gives up on a slow call.
 
-The limit includes status calls. A zero limit skips the status call. A synchronous status call can continue after the limit, but the Shield ignores its answer. Set a timeout on the connection too. The limit does not interrupt the action store or the initial read.
+The limit includes status calls. `wait_ms=0` means "do not wait": the status is still asked, for a second at most. A synchronous status call can continue after the limit, but the Shield ignores its answer. Set a timeout on the connection too. The limit does not interrupt the action store or the initial read.
 
 If two orders share a job id for the same tool in one project, the status cannot identify either job. If neither the status nor a read can tell, the write is in doubt, and a person decides.
+
+**What the status is trusted for.** Nothing can check these for you:
+
+- **A job id is never used again,** also not by another tool or for a job whose answer got lost. Otherwise the status can be about another job, and a write is lost or made twice.
+- **`succeeded` alone does not say for which order.** Only a `result` with the identity in it is held against the call.
+- **`failed` wins, also if `read_back` shows the record.** The job is then started again, and a second record is made.
 
 ## An answer about something else
 
@@ -300,7 +304,7 @@ PlotArmor compares each field in `identity_fields` that the answer has at its to
 
 **What it cannot remember:** if the program dies after the answer and before the claim is updated, or the store fails at that moment, nobody knows that the answer was about something else. The write is then in doubt like any other, and an empty list means "it did not happen".
 
-All processes that share one file of claims need a version of PlotArmor that knows this rule. An older one makes no second write either, but it waits without an end.
+**When you upgrade,** all processes that share one file of claims need the new version. The first one changes the file, and an older one then refuses it and says so. With a [service](service.md), upgrade the service before its clients.
 
 ## A corrected call after an error
 
@@ -309,7 +313,7 @@ The tool answers with an error of its own, such as `invalid_amount`, and the age
 | | The corrected call |
 |---|---|
 | The error is declared: `errors={"invalid_amount": "no_effect"}` | Goes through at once |
-| It is not, and a `read_back` or a `total` shows that nothing was written | Goes through, after the first write can no longer happen: at most `timeout_ms`, `settle_ms` and two seconds after it began |
+| It is not, and a `read_back` or a `total` shows that nothing was written | Goes through, after the first write can no longer happen: at most `timeout_ms`, `settle_ms`, the `timeout_ms` of its `Job` and two seconds after it began. With `wait_ms` it is refused after that time, and the text says when to call again |
 | It is not, and nothing can tell | Is refused. A person decides |
 
 The second row holds within one run, because the error is remembered only there. In a new run the call is refused, and the first values have to be tried again first.
@@ -432,7 +436,7 @@ Stop the agents before you copy or move the file, or copy it with `sqlite3 claim
 ## Limits
 
 - A guarded write is slow: it waits for the disk twice. On the laptop of [overhead.md](overhead.md#against-the-budget) that added 34 to 58 ms at p95, over the budget of 10 ms.
-- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms` and 2 seconds. For a job, its own `timeout_ms` is added. `Job(wait_ms=...)` limits the wait, and the repeat is then refused with the time to come back. With `wait_ms=0` the status is never asked.
+- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms`, the `timeout_ms` of its `Job` and 2 seconds. So can [a corrected call after an error](#a-corrected-call-after-an-error). For a job, its own `timeout_ms` is added. `Job(wait_ms=...)` limits the wait, and the repeat is then refused with the time to come back. With `wait_ms=0` the status is never asked.
 - With a total, many writes at the same time on one number stay in doubt.
 - Nothing is ever deleted from the claims file. It grows with each new write, and holds the results of the tools without the fields in `redact`.
 - If a process stands still just before the tool writes, for more than 1 second, a repeat in another process can be made as well. Only a target system that takes an idempotency key can stop that.
