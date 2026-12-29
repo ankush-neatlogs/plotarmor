@@ -54,7 +54,8 @@ class Tool:
     """A tool definition with the code behind it.
 
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
-    cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
+    cannot tell. A write that is still going on is one of them, and a write that failed is none: what
+    is not returned did not happen, and may be made again. It must read the target system itself, not a cache. It may be async if the tool is.
     It gets the identity in its normal form, such as text without spaces around it, and must find an
     effect that was written with another form of it. It must read with the tenant's own access:
     PlotArmor cannot see whose effects it returns.
