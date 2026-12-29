@@ -192,6 +192,27 @@ Rules for the owner of an agent:
 | Evidence that a valid certificate cites is due | It stays until the certificate has ended |
 | Evidence was deleted | A check that needs it is `not_assessed`. It never becomes a pass |
 
+## Deletion and erasure on request (SEC-010)
+
+Today, no service address, CLI command, worker, or storage method accepts an erasure request. A service key has no delete scope. A database owner can delete rows outside the service, but the service does not record that change and the remaining evidence can become damaged. A local owner can remove files by hand, but the claims file must stay while an agent can repeat work.
+
+| Data | Stored where today | What deletion can do today |
+|---|---|---|
+| Events, action slots, passports, results and receipts | Local files or the Postgres tables in `storage/sql/` | No service operation or PlotArmor command deletes them. Manual deletion can make a check `not_assessed` or make the store damaged |
+| Signed certificates | The local assessment directory | `certificate.revoke` adds a revocation record. It does not delete the signed certificate. The service has no certificate store |
+| Audit events | No audit store exists on main | Nothing can delete an audit event today. An append-only audit store is planned |
+
+A future erasure worker is planned. It must delete only data past its retention rule, preserve a slot that is `claimed` or `uncertain`, preserve evidence cited by a valid certificate, and preserve signed certificates and append-only audit events. The owner of the service will run that worker. No service key may request it until an audited erasure address exists.
+
+Invalid states include a deleted slot that can be repeated, a deleted certificate reference, a missing cited event, and a change without an audit event. Today the code reports some missing evidence as `not_assessed` or raises `StorageError`; it does not repair these states.
+
+Verify the current boundary with:
+
+```sh
+.venv/bin/python -m unittest tests.test_security_policy tests.test_service_isolation
+rg -n '@app\.(delete|erase)|DELETE FROM|def (remove|delete|erase)' src/plotarmor/service src/plotarmor/storage
+```
+
 ## Audit events (SEC-009)
 
 An audit event says who changed what, when and why. It is no evidence about an agent, and no check uses it.
