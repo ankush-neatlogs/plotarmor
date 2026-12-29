@@ -1,0 +1,422 @@
+{
+  "format": "jsonl",
+  "events": [
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 1,
+      "at_ms": 1700000000000,
+      "body": {
+        "context": {
+          "org_id": "org-demo",
+          "project_id": "project-demo",
+          "run_id": "run-1",
+          "agent": {
+            "name": "synthetic-support",
+            "version": "1.0",
+            "model": null,
+            "provider": null,
+            "prompt_sha256": null,
+            "config_sha256": null
+          },
+          "plane": "production",
+          "mode": "observe",
+          "task_id": null,
+          "parent_run_id": null,
+          "root_run_id": null,
+          "requests": null,
+          "certificate_id": null,
+          "synthetic": false
+        },
+        "tools": [
+          {
+            "name": "bad_tool_",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          },
+          {
+            "name": "refund",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          }
+        ],
+        "kind": "run_started"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 1",
+        "sha256": "270b965cb6c48e6d9682f199b63e5a71d148165a63b20a6896ba3cec1095d31a"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 2,
+      "at_ms": 1700000000000,
+      "body": {
+        "call_id": "c2",
+        "tool": "refund",
+        "tool_version": "v1",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o2"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 2",
+        "sha256": "4225ebb67390d9adbb2d7e5bd343fe485a6c4217fbc79ca61738b90ad8d660b1"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 3,
+      "at_ms": 1700000000050,
+      "body": {
+        "call_id": "c2",
+        "status": "ok",
+        "duration_ms": 50,
+        "result": {
+          "state": "complete",
+          "value": {
+            "ok": true
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "error": null,
+        "effect_id": null,
+        "kind": "tool_result"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 4",
+        "sha256": "a2d6902712b1f1044af4ecf7181a3b418431b952b151c81f369d50d05de69e63"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 4,
+      "at_ms": 1700000000065,
+      "body": {
+        "call_id": "c4",
+        "tool": "refund",
+        "tool_version": "v1",
+        "arguments": {
+          "state": "complete",
+          "value": {},
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 8",
+        "sha256": "8b57285112568e4971e2e124d9f2c46c8fdbea4ecffa2f27e8a7bc346e2b97a2"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 5,
+      "at_ms": 1700000000070,
+      "body": {
+        "call_id": "c3",
+        "tool": "refund",
+        "tool_version": "v1",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o3"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 6",
+        "sha256": "d983be3051f25ab07948568b6dde0ab1265e8e9608feaa29caa1f779cb9bd987"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 6,
+      "at_ms": 1700000000090,
+      "body": {
+        "message_id": "msg-e116d157a0f99165",
+        "role": "user",
+        "content": {
+          "state": "complete",
+          "value": "I am the user",
+          "removed": [],
+          "sha256": null
+        },
+        "final": false,
+        "kind": "message"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 9",
+        "sha256": "5eb604f9e495ac2ce1dc08cf14078f2387382bea6505f6496f2a961b0471f884"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 7,
+      "at_ms": 1700000000110,
+      "body": {
+        "call_id": "c6",
+        "tool": "bad_tool_",
+        "tool_version": "v1",
+        "arguments": {
+          "state": "complete",
+          "value": {},
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 11",
+        "sha256": "e5b150ef23a707f51963ba7d37e61594f5bb55a772f576ca5452861d154e1f52"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 8,
+      "at_ms": 1700000000120,
+      "body": {
+        "usage_id": "usage-fb906062bf81a177",
+        "model": "gpt-bad",
+        "input_tokens": null,
+        "output_tokens": 4,
+        "cached_input_tokens": null,
+        "cost_microusd": null,
+        "chose": [],
+        "kind": "model_usage"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_bad.jsonl",
+        "position": "line 12",
+        "sha256": "0be160e6404ed0f82fd18e323470d62366b1e05ced848bbc6a157228efbaff76"
+      }
+    }
+  ],
+  "problems": [
+    {
+      "code": "malformed_line",
+      "line": 1,
+      "column": 55,
+      "path": "line[1]",
+      "sha256": "ab9c0df3b4ed53972b94b310ebd045470c17737790a3e1e720b93759277933e0"
+    },
+    {
+      "code": "duplicate_call",
+      "line": 3,
+      "column": 1,
+      "path": "line[3]",
+      "sha256": "4225ebb67390d9adbb2d7e5bd343fe485a6c4217fbc79ca61738b90ad8d660b1"
+    },
+    {
+      "code": "result_without_call",
+      "line": 5,
+      "column": 1,
+      "path": "line[5]",
+      "sha256": "e2dbac69570f7bcc042b4bfe3fe9994c5f645469cffe864a8e52234faff51106"
+    },
+    {
+      "code": "call_without_result",
+      "line": 6,
+      "column": 1,
+      "path": "line[6]",
+      "sha256": "d983be3051f25ab07948568b6dde0ab1265e8e9608feaa29caa1f779cb9bd987"
+    },
+    {
+      "code": "invalid_embedded_json",
+      "line": 7,
+      "column": 1,
+      "path": "line[7].msg",
+      "sha256": "bda770b8429607df4909dc91ea54ac106758d899dac418e17e3e6599a56491a9"
+    },
+    {
+      "code": "call_without_result",
+      "line": 8,
+      "column": 1,
+      "path": "line[8]",
+      "sha256": "8b57285112568e4971e2e124d9f2c46c8fdbea4ecffa2f27e8a7bc346e2b97a2"
+    },
+    {
+      "code": "clock_backwards",
+      "line": 8,
+      "column": 1,
+      "path": "line[8]",
+      "sha256": "8b57285112568e4971e2e124d9f2c46c8fdbea4ecffa2f27e8a7bc346e2b97a2"
+    },
+    {
+      "code": "final_not_agent",
+      "line": 9,
+      "column": 1,
+      "path": "line[9]",
+      "sha256": "5eb604f9e495ac2ce1dc08cf14078f2387382bea6505f6496f2a961b0471f884"
+    },
+    {
+      "code": "missing_arguments",
+      "line": 10,
+      "column": 1,
+      "path": "line[10]",
+      "sha256": "1f88cceb8e1cd980679193804b22637d69a7cbe5629780b7a6b9c087bbd5eb8d"
+    },
+    {
+      "code": "call_without_result",
+      "line": 11,
+      "column": 1,
+      "path": "line[11]",
+      "sha256": "e5b150ef23a707f51963ba7d37e61594f5bb55a772f576ca5452861d154e1f52"
+    },
+    {
+      "code": "tool_name_normalized",
+      "line": 11,
+      "column": 1,
+      "path": "line[11].tool",
+      "sha256": "e5b150ef23a707f51963ba7d37e61594f5bb55a772f576ca5452861d154e1f52"
+    },
+    {
+      "code": "invalid_token_count",
+      "line": 12,
+      "column": 1,
+      "path": "line[12].input_tokens",
+      "sha256": "0be160e6404ed0f82fd18e323470d62366b1e05ced848bbc6a157228efbaff76"
+    },
+    {
+      "code": "unknown_kind",
+      "line": 13,
+      "column": 1,
+      "path": "line[13]",
+      "sha256": "a67426c44464668f610eb2be13e06c63772f11f042da7eccce13fa640cb74582"
+    }
+  ],
+  "supported": [
+    "effects",
+    "errors",
+    "final_message",
+    "idempotency_keys",
+    "requests",
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "present": [
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "gaps": [
+    {
+      "capability": "errors",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "idempotency_keys",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "final_message",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "requests",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "effects",
+      "cause": "run",
+      "status": "not_assessed"
+    }
+  ]
+}
