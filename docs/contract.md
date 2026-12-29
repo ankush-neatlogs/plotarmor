@@ -25,6 +25,8 @@
 - **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
 - **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
 
+**Added to `plotarmor.event/v1` on 29 December 2026: `EffectsRead.seen`,** the number of the last event of each run that was on record before the reading looked. The Python recorder writes it, from this version on. An older client leaves it out, and its events stay valid with the hash that they had. A program that reads the target system by itself gives it to `record_effects`, from `run.seen()`. Without the field, no order is claimed from a tie: if a sub-agent's call and the reading have the same millisecond, the checks that need the reading are `not_assessed`. Readers refuse a field that they do not know, so upgrade them first.
+
 The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
 
 ## The run

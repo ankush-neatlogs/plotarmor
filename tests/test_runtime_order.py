@@ -292,12 +292,11 @@ class StoredTest(OrderCase):
 
     def test_a_look_before_the_run_in_the_millisecond_of_a_call(self) -> None:
         """Only that look can tell that the old refund is older, for a tool without a key."""
-        armor = self.make()
+        armor = self.make("build")  # there the run waits for the look
         system = System(armor, False, there=1, key=None)
 
         async def whole() -> Run:
             async with armor.run(requests=ASKED, read_before=True) as run:
-                await asyncio.sleep(0.05)
                 async with armor.run():
                     await system.pay()
             return run
