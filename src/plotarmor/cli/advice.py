@@ -251,14 +251,14 @@ class Advice:
         if "output" in open_ and tool.output_schema is None and answers:
             line = f"output_schema={_literal(_schema(answers))},"
             self._add(wrap, line, "this says what it returns. It is read from real answers, so check it.", name)
-        if "idempotency" in open_ and tool.writes and tool.idempotency is Idempotency.UNKNOWN:
+        if tool.writes and tool.idempotency is Idempotency.UNKNOWN and ("idempotency" in open_ or not tool.key_argument):
             self._add(
                 wrap, 'idempotency="none",',
                 "this says that a second call writes again. If an argument marks a repeat, name that in its place: "
                 'key_argument="...".', name,
             )  # fmt: skip
         self._errors(name, tool, open_)
-        if (schema := self._status.get(("schema", name))) and schema.status is Status.NOT_MET and " accepted " in schema.summary:
+        if (schema := self._status.get(("schema", name))) and schema.status in (Status.NOT_MET, Status.NOT_ASSESSED) and (" accepted " in schema.summary or " took " in schema.summary):
             lines = [line for argument, rule in _properties(tool).items() for line in _refusal(argument, rule)]
             if lines:
                 why = "a model can send anything, and this refuses a wrong argument before something happens."
@@ -312,8 +312,9 @@ class Advice:
 
     def _errors(self, name: str, tool: ToolDef, open_: set[str]) -> None:
         check = self._status.get(("errors", name))
-        if check is not None and check.status is Status.NOT_MET:
+        if check is not None and (check.status is Status.NOT_MET or "is not declared" in check.summary):
             codes = re.findall(r"failed with (\S+), which the definition does not list", check.summary)
+            codes += re.findall(r"\b([A-Za-z_]\w*) had no effect here and is not declared", check.summary)
             if codes:
                 why = 'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. ToolCert then tests that.'
                 new = dict.fromkeys(codes, _Entry('"unknown"', why))

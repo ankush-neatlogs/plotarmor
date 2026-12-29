@@ -556,7 +556,7 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
         for planned in run["faults"] if planned.endswith(fault)
     }  # fmt: skip
     tools = parts[ClaimName.TOOLCERT.value]
-    to_add = tuple(tools["details"].get("to_add", ())) if tools and held.verdict is not Verdict.PASS else ()
+    to_add = tuple(tools["details"].get("to_add", ())) if tools else ()
     return Done(held, made, answer, directory, not_tried, guarded, to_add, tuple(sorted(delivered)))
 
 
