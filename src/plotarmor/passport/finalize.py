@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from plotarmor.contract import RunResult, Status
+from plotarmor.runtime.order import Order
 from plotarmor.schema import (
     ActionReceipt,
     ActionState,
@@ -133,6 +134,7 @@ class _Work:
         if 1 not in runs.get(run_id, {}):
             raise ContractError("events", f"do not have the start of {run_id}")
         self.runs = {name: [found[seq] for seq in sorted(found)] for name, found in runs.items()}
+        self.order = Order(event for found in self.runs.values() for event in found)
         self.run_id = run_id
         self.mine = self.runs[run_id]
         first = self.mine[0]
@@ -328,27 +330,20 @@ def _actions(work: _Work, receipts: Receipts) -> _Section:
 
 
 def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
-    """The last reading of each tool, if it is later than the last call to that tool. The first run of
-    the work reads for all of its sub-agents."""
+    """The last reading of each tool, if it is later than the last call to that tool for certain. The first run
+    of the work reads for all of its sub-agents."""
     out: dict[str, tuple[Event, EffectsRead]] = {}
     for events in work.runs.values():
         for event in events:
             if isinstance(event.body, EffectsRead):
                 for tool in event.body.tools:
                     before = out.get(tool)
-                    if before is None or _is_after(event, before[0]):
+                    if before is None or not work.order.before(event, before[0]):
                         out[tool] = (event, event.body)
     for event, call in work.calls:
-        if call.tool in out and _is_after(event, out[call.tool][0]):
+        if call.tool in out and not work.order.before(event, out[call.tool][0]):
             del out[call.tool]
     return out
-
-
-def _is_after(event: Event, other: Event) -> bool:
-    if event.run_id == other.run_id:
-        return event.seq > other.seq
-    # Without a time nobody knows, and then a reading does not count as the later one.
-    return event.at_ms is None or other.at_ms is None or event.at_ms > other.at_ms
 
 
 def _action_receipts(

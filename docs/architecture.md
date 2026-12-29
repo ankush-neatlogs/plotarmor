@@ -261,7 +261,7 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 | `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key. With `ran_in_run`, `answered_from` is that call in the other run, whose events the caller passes as `earlier`. Without them, or if that run was other work, nothing shows who made the write, and the result is BLOCK. `extra_effect_ids` are passed on |
 | `retry_of` missing | The nearest earlier call to the same tool that was not `ok` and did not run at the same time, with the same action key, or the same arguments |
 | `effects_before` | Nothing. What was there before the run is no effect of it. It shows that an effect which appears later is new. If a `task_id` is set, an old effect may be of an earlier run of the task: then the tool counts as not read back, unless the new effects alone are more than was asked for |
-| `effects_read` | `effects`, if the tool was not called again later. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
+| `effects_read` | `effects`, if the tool was not called again later. `seen` names the last event of each run that was on record before the reading looked, and it covers the calls up to there only, whatever the clocks say. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
 | `shield_decision`, in guard mode | `shield_ms` is the time until the last `run` was stored, or all of the call if the Shield answered or refused. A `run` also gives `action_key` |
 | `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None. The `effect_ids` of the event also say which call made an effect: the first one that the tool reported it to. A call with 0 `executions` made none |
 | `run_ended` | `unfired_faults` stay in the events. The run did not test them |
@@ -297,6 +297,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 - **Tenant (ARCH-007).** Every record and every store method carries `org_id` and `project_id`. The service takes both from the API key and never from the request body. Every unique key in Postgres starts with both, and row-level security backs up the queries.
 - **Agent version.** The owner names it. `AgentVersion` also has the model and the hashes of the prompt and configuration, so a change that kept its version is seen as drift.
 - **Delegation (ARCH-008).** A sub-agent has its own run, with `parent_run_id`, `root_run_id` and the parent's `task_id`, `requests` and mode. The parent records `delegation`. The same write by parent and child is therefore one action. A child that is named but has no events makes the parent's record incomplete.
+- **Order between runs.** The numbers order the events of one run. Between two runs, `seen` of a reading comes first, then who started whom, and the clocks last. Two events in one millisecond have no order, and what is not certain never helps the agent. A sub-agent's run waits for the next millisecond when it ends, so that what its caller does next is later.
 - **One writer.** A run is recorded by one process. Another process is another run with a parent.
 
 ## 8. Evidence, retention and redaction

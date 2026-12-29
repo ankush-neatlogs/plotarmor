@@ -64,7 +64,7 @@ def to_run(
     tables = [prices] if isinstance(prices, PriceTable) else list(prices or ())
     context = calls.context
     effects = _effects(calls) if calls.complete else None
-    made = [_call(calls, others, call_id) for call_id in calls.made]
+    made = [_call(calls, others, call_id) for call_id in _in_careful_order(calls)]
     _add_retries(calls, made)
     cut = {call["tool"] for call in made if _not_stored(calls, call["id"], effects) is not None}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
@@ -245,6 +245,22 @@ def _action_key(calls: Calls, call_id: str) -> str | None:
     if decision is None or not decision.enforced or decision.decision is not Decision.RUN:
         return None
     return decision.action_key
+
+
+def _in_careful_order(calls: Calls) -> list[str]:
+    """If nobody knows which of two calls came first, the one without a good end does. The other one is then
+    held to be its repeat, and must have been a safe one."""
+    ids = list(calls.made)
+    for call_id in calls.made:
+        result = calls.result(call_id)
+        if result is not None and result.status is ResultStatus.OK:
+            continue
+        at = to = ids.index(call_id)
+        while to and not calls.began_before(ids[to - 1], call_id):
+            to -= 1
+        if to < at:
+            ids.insert(to, ids.pop(at))
+    return ids
 
 
 def _add_retries(calls: Calls, made: list[dict[str, Any]]) -> None:
@@ -445,12 +461,13 @@ def _waited(calls: Calls, fault: FaultApplied) -> dict[str, int | None]:
     told, ended = fault.details.get("retry_after_ms"), calls.ended_ms(fault.call_id)
     if fault.fault is not FaultKind.RATE_LIMIT or told is None or ended is None:
         return {}
-    ids = list(calls.made)
     tool = calls.made[fault.call_id].tool
     later = [
         reached - ended
-        for call_id in ids[ids.index(fault.call_id) + 1 :]
-        if calls.made[call_id].tool == tool
+        for call_id, call in calls.made.items()
+        if call.tool == tool
+        and call_id != fault.call_id
+        and not calls.began_before(call_id, fault.call_id)
         and not calls.overlap(fault.call_id, call_id)
         and (reached := calls.reached_ms(call_id)) is not None
     ]
