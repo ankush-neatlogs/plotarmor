@@ -9,8 +9,6 @@ plotarmor assess --serve               # and show the report as web pages
 
 It takes seconds, or about a quarter of a minute with `--guard`, because the guard waits before it repeats a write whose end is unknown. The built-in agent follows a script and the systems are fake: no network, no key, no cost. The prices are made up.
 
-`--serve` and `plotarmor show DIR` need the pages once: `cd web && npm ci && npm run build`.
-
 ## What it does
 
 1. **Tools:** calls each tool on purpose and compares it with its definition.

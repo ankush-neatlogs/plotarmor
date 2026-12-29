@@ -81,7 +81,7 @@ function Result({ report, verification, checking, signed, failure, ...view }: Vi
   return (
     <article>
       <header className="verdict" data-tone={mark.tone}>
-        <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}{report && <> · {report.verdict}</>}</p>
+        <p className="over"><Text>{agent.name}</Text>, version <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}{report && <> · {report.verdict}</>}</p>
         <h1><MarkView mark={mark} large /></h1>
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : report ? <><strong><Text>{report.title}</Text></strong> <Text>{report.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
         <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason ?? failure, notChecked: verification?.state === "not_checked" })}
@@ -256,14 +256,14 @@ export function ClaimPage() {
     <Async query={query} what="this result" whole>
       {(assessment) => {
         const claim = assessment.claims.find((item) => item.claim === name);
-        const back = <Link to="/results/$resultId" params={{ resultId }}>Result of <Text>{assessment.agent.name}</Text> <Text>{assessment.agent.version}</Text></Link>;
+        const back = <Link to="/results/$resultId" params={{ resultId }}>Result of <Text>{assessment.agent.name}</Text>, version <Text>{assessment.agent.version}</Text></Link>;
         if (!claim || !words) return <Empty title="This result has no such claim" whole><p>{back}</p></Empty>;
         const bySubject = Map.groupBy(claim.checks, (check) => (name === "toolcert" ? check.subject : null));
         return (
           <article>
             <header className="page-head">
               <p className="over">{back} · {words.name}</p>
-              <h1>{words.says}</h1>
+              <h1>{words.asks}</h1>
               <p><MarkView mark={look(STATUS, claim.status)} /></p>
               <p className="lead">{words.about}</p>
             </header>

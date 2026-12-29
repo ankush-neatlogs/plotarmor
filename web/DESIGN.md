@@ -6,6 +6,7 @@ PlotArmor is an instrument for reading evidence. People come to it with a doubt,
 
 | Question | Page | First thing on it |
 |---|---|---|
+| What does it do, in one look? | **Demo** `/demo`, only after `plotarmor demo` | The same request three times, side by side: one refund or two |
 | Can I release this version? What is running? | **Agents** `/` | One sentence about all agents, then one line for each: newest test, certificate, production |
 | Why did it pass, or not? What changed since? | **Result** `/results/$id`, `/certificates/$id` | The verdict, then its cause, how long it holds, and what changed in production |
 | May I release it, in half a minute? | **Result** of `plotarmor assess` | The verdict and one sentence for each of six areas, word for word as on the command line, each with a small picture and the way to its evidence |

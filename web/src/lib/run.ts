@@ -3,12 +3,12 @@
 // Nothing here decides if a run is good. The referee does that. This only says what the records say,
 // and "unknown" wherever they say nothing.
 import type {
-  Delegation, Effect, Event, FaultApplied, Message, Passport, Request, RunEnded, RunResult, RunStarted, ShieldDecision,
+  Claim, Delegation, Effect, Event, FaultApplied, Message, Passport, Request, RunEnded, RunResult, RunStarted, ShieldDecision,
   ToolCall, ToolDef, ToolResult,
 } from "../api/types.ts";
 import { times } from "./format.ts";
 import { mainFinding } from "./results.ts";
-import { canonical, readable } from "./text.ts";
+import { canonical, readable, withAmounts, withNames } from "./text.ts";
 
 type Seen<T> = { readonly seq: number; readonly at: number | null; readonly body: T };
 
@@ -274,11 +274,32 @@ export function fieldsOf(attempt: Attempt, first: Attempt, tool: ToolDef | null)
   return fields.sort((a, b) => order[a.role] - order[b.role]);
 }
 
+/** The numbers that the page gives to calls, by their ids. */
+export const callNames = (view: RunView): ReadonlyMap<string, string> =>
+  new Map(view.events.flatMap((event) => (event.body.kind === "tool_call" ? [event.body.call_id] : [])).map((id, index) => [id, `call ${index + 1}`]));
+
+/** The write that a statement is about, if it happened more often than asked. The statement can be true all the same. */
+export function surplusBehind(claim: Pick<Claim, "tool" | "subject">, view: RunView): ActionItem | null {
+  const about = Object.entries(claim.subject);
+  const fits = (item: ActionItem) => item.tool === claim.tool && about.length > 0 && about.every(([name, value]) => same(item.identity?.[name], value));
+  return view.items.find((item): item is ActionItem =>
+    item.kind === "action" && item.asked !== null && item.happened !== null && item.happened > item.asked && fits(item)) ?? null;
+}
+
+/** What PlotArmor said about a call, with the numbers that the page gives to the calls of this run. */
+export function inThisRun(reason: string, view: RunView): string {
+  const calls = view.items.flatMap((item) => (item.kind === "action" ? item.attempts : []));
+  return reason.replace(/\b(call) (\S+) in run (\S+)/gi, (whole, word: string, call: string, run: string) => {
+    const known = run === view.events[0]?.run_id && calls.find((attempt) => attempt.call.body.call_id === call);
+    return known ? `${word} ${known.number}` : whole;
+  });
+}
+
 // --- One sentence ----------------------------------------------------------------------------------
 
 export type Headline = { readonly text: string; readonly more: string | null };
 
-const nameOf = (item: ActionItem) => {
+export const nameOf = (item: ActionItem) => {
   const values = Object.values(item.identity ?? {}).flat().filter((value) => typeof value === "string" || typeof value === "number");
   const target = values.map((value) => (/\s/.test(String(value)) ? `“${value}”` : value)).join(", ");
   return target ? `${readable(item.tool)} for ${target}` : readable(item.tool);
@@ -287,6 +308,7 @@ const nameOf = (item: ActionItem) => {
 /** The first thing to know about a run. It repeats the records and the referee, and adds no judgement. */
 export function headline(view: RunView, passport: Pick<Passport, "final" | "lost_events">, result: RunResult | null): Headline {
   const writes = view.items.filter((item): item is ActionItem => item.kind === "action" && item.writes);
+  const plain = (text: string) => withAmounts(withNames(text, callNames(view)));
   const stopped = writes.flatMap((item) => item.attempts.filter((attempt) => attempt.did.kind === "stopped").map((attempt) => ({ item, attempt })));
 
   const twice = writes.find((item) => item.happened !== null && item.asked !== null && item.happened > item.asked && item.happened > 1);
@@ -310,7 +332,7 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   if (stopped.length) {
     const { item, attempt } = stopped[0]!;
     const finding = result && mainFinding(result);
-    const others = (stopped.length > 1 ? ` ${stopped.length} calls were stopped in this run.` : "") + (finding ? ` A check is open: ${finding.summary}` : "");
+    const others = (stopped.length > 1 ? ` ${stopped.length} calls were stopped in this run.` : "") + (finding ? ` A check is open: ${plain(finding.summary)}` : "");
     if (attempt.decision!.body.decision === "refuse_conflict") {
       return { text: `${nameOf(item)} happened ${countOf(item)}. A repeat with other content was refused.`, more: others.trim() || null };
     }
@@ -324,7 +346,16 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   if (left) return { text: `${readable(left.tool)} was asked for, and this run did not do it.`, more: handedOver };
 
   const finding = result && mainFinding(result);
-  if (finding) return { text: finding.summary, more: handedOver };
+  // The task was done, and the page says Block. Without a word about it, one of the two looks wrong.
+  const lucky = finding?.check === "toolcert.idempotency" && writes.find((item) =>
+    item.tool === finding.subject && item.attempts.length > 1 && item.happened !== null && item.happened === item.asked);
+  if (finding && lucky) {
+    return {
+      text: `${nameOf(lucky)} happened ${countOf(lucky)}, but trying it again was not safe.`,
+      more: `The task was done this time. It is no pass all the same, because the next time it can go wrong. ${plain(finding.summary)}`,
+    };
+  }
+  if (finding) return { text: plain(finding.summary), more: handedOver };
   if (!result) return { text: "This run has no result.", more: "The records are below. No rule has checked them." };
   if (writes.length === 1) return { text: `${nameOf(writes[0]!)} happened ${countOf(writes[0]!)}, as asked.`, more: null };
   return { text: writes.length ? "Everything that was asked for happened, and nothing more." : "This run changed nothing.", more: null };

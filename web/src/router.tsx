@@ -2,11 +2,15 @@ import { createRootRoute, createRoute, createRouter, Link, Outlet, useLocation, 
 import { useEffect, useRef } from "react";
 import type { RunFilter } from "./api/client.ts";
 import { AgentsPage } from "./pages/agents.tsx";
+import { DemoPage } from "./pages/demo.tsx";
 import { CertificatePage, ClaimPage, ResultPage } from "./pages/result.tsx";
 import { ResultsPage } from "./pages/results.tsx";
 import { RunPage } from "./pages/run.tsx";
 import { RunsPage } from "./pages/runs.tsx";
 import { Empty, Problem } from "./ui/parts.ts";
+
+/** `plotarmor show` says so in the page itself, so that no other server is asked for a demo. */
+const HAS_DEMO = document.documentElement.hasAttribute("data-demo");
 
 function Shell() {
   const path = useLocation({ select: (location) => location.pathname });
@@ -24,6 +28,7 @@ function Shell() {
       <header className="bar">
         <Link to="/" className="wordmark"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1v8M2 11.500h16M10 16v7" /></svg>PlotArmor</Link>
         <nav aria-label="Main">
+          {HAS_DEMO && <Link to="/demo">Demo</Link>}
           <Link to="/" activeOptions={{ exact: true }}>Agents</Link>
           <Link to="/results" {...(path.startsWith("/certificates") && { "aria-current": "page" as const })}>Results</Link>
           <Link to="/runs">Runs</Link>
@@ -46,6 +51,7 @@ const one = <T extends string>(value: unknown, of: readonly T[]) => of.find((ite
 
 const routes = [
   createRoute({ getParentRoute: () => root, path: "/", component: AgentsPage }),
+  createRoute({ getParentRoute: () => root, path: "/demo", component: DemoPage }),
   createRoute({
     getParentRoute: () => root, path: "/results", component: ResultsPage,
     validateSearch: (search): { cursor?: string | undefined } => ({ cursor: text(search.cursor) }),

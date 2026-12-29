@@ -7,10 +7,13 @@ import io
 import json
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +24,7 @@ from plotarmor import cli
 from plotarmor.agents import DifferentInputs
 from plotarmor.cli import demo
 from plotarmor.cli.demo import CarelessModel, Comparison, ReferenceAgent, refund_scenario
+from plotarmor.cli.show import NotThere, Shown, create_server, newest_page
 from plotarmor.contract import Verdict
 from plotarmor.interfaces import Next
 from plotarmor.runtime import SqliteEventStore, read_run
@@ -123,9 +127,9 @@ class CommandTest(DemoCase):
             self.assertEqual(stored, row.trial.events)
             lines = (home / "events.jsonl").read_text().splitlines()
             self.assertEqual([json.loads(line) for line in lines], [event.to_dict() for event in stored])
-            run, result = demo._judge(comparison.scenario, replace(row.trial, events=stored))
-            self.assertEqual(run.to_dict(), json.loads((home / "run.json").read_text()))
-            self.assertIs(result.verdict, row.result.verdict)
+            checked = demo._judge(comparison.scenario, replace(row.trial, events=stored))
+            self.assertEqual(checked.run.to_dict(), json.loads((home / "run.json").read_text()))
+            self.assertIs(checked.result.verdict, row.result.verdict)
 
     def test_repeated_runs_give_the_same_result_apart_from_ids(self) -> None:
         def stable(text: str, directory: Path) -> str:
@@ -143,10 +147,9 @@ class CommandTest(DemoCase):
     def test_the_readme_shows_the_real_output(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         shown = readme.split("```text\n", 1)[1].split("\n```", 1)[0]
-        directory = self.new_directory()
-        text = self.command("demo", directory=directory)[1].rstrip("\n")
-        place = re.search(r"Evidence: (\S+)", shown).group(1)
-        self.assertEqual(shown.replace(place, str(directory)).replace(".venv/bin/plotarmor", "plotarmor"), text)
+        table = shown.split("\n[...]", 1)[0]  # tests/test_first_hour.py runs the command and compares the rest
+        self.assertIn("Without PlotArmor   2 refunds", table)
+        self.assertIn(table, self.command("demo")[1])
 
     def test_a_directory_with_something_in_it_is_refused(self) -> None:
         directory = self.new_directory()
@@ -163,6 +166,82 @@ class CommandTest(DemoCase):
         )  # fmt: skip
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertIn("The proof holds.", done.stdout)
+
+
+class WebPagesTest(DemoCase):
+    """The web app reads the same runs. tests/browser/demo.spec.ts looks at the pages."""
+
+    def answers(self, directory: Path) -> Callable[[str], Any]:
+        shown = Shown(directory)
+        return lambda path: shown.answer("GET", f"/v1/{path}", {})
+
+    def test_the_runs_of_the_demo_are_the_runs_of_the_pages(self) -> None:
+        directory = self.new_directory()
+        document = json.loads(self.command("demo", "--json", directory=directory)[1])
+        get = self.answers(directory)
+        self.assertEqual(get("demo"), document)
+        self.assertIsNone(document["before_release"])  # nobody tested it, and the page has to say so
+        verdicts = {}
+        for run in document["runs"][1:]:
+            run_id = run["plotarmor"]["run_id"]
+            verdicts[run["subject"]] = get(f"runs/{run_id}/result")["verdict"]
+            sections = {section["name"]: section["state"] for section in get(f"runs/{run_id}/passport")["sections"]}
+            self.assertNotIn("missing", sections.values())
+            read = [e["body"] for e in get(f"runs/{run_id}/events")["records"] if e["body"]["kind"] == "effects_read"]
+            self.assertEqual([effect["id"] for effect in read[-1]["effects"]], [e["id"] for e in run["ledger"]])
+        self.assertEqual(verdicts, {"observe": "BLOCK", "guard": "PASS"})
+        self.assertEqual(len(get("passports")["records"]), 2)  # nothing recorded the run without PlotArmor
+
+    def test_serve_also_tests_the_agent_as_before_a_release(self) -> None:
+        directory, said = self.new_directory(), io.StringIO()
+        with mock.patch.object(cli, "_show", side_effect=lambda *given: said.write(given[-1])) as show:
+            code, text, steps = self.command("demo", "--serve", directory=directory)
+        self.assertEqual((code, show.call_count, said.getvalue()), (0, 1, "demo"))
+        self.assertIn("Running the agent 5 times on the same task ...", steps)
+        self.assertIn("`plotarmor assess` says BLOCK about this agent", text)
+        get = self.answers(directory)
+        before = get("demo")["before_release"]
+        report = get(f"assessments/{before['assessment_id']}/report")
+        self.assertEqual([before[k] for k in ("verdict", "title", "reason")], [report[k] for k in ("verdict", "title", "reason")])
+        self.assertEqual(newest_page(directory), "demo")
+
+    def test_a_page_that_asks_for_many_records_at_once_gets_them_all(self) -> None:
+        directory = self.new_directory()
+        self.command("demo", directory=directory)
+        httpd = create_server(directory)
+        self.addCleanup(httpd.server_close)
+        calls = []
+        for _ in range(60):  # all of them wait before the server takes the first one
+            call = socket.create_connection(httpd.server_address[:2], timeout=30)
+            self.addCleanup(call.close)
+            call.sendall(b"GET /v1/demo HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            calls.append(call)
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            self.assertEqual({call.recv(12) for call in calls}, {b"HTTP/1.0 200"})
+        finally:
+            httpd.shutdown()
+            thread.join()
+
+    def test_only_a_directory_with_a_demo_has_its_page(self) -> None:
+        with self.assertRaises(NotThere):
+            self.answers(self.new_directory())("demo")
+        for made in (True, False):
+            directory = self.new_directory()
+            directory.mkdir()
+            if made:
+                (directory / "demo.json").write_text("{}")
+            httpd = create_server(directory)
+            thread = threading.Thread(target=httpd.serve_forever)
+            thread.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/runs", timeout=10) as page:
+                    self.assertEqual(b"<html data-demo" in page.read(), made)
+            finally:
+                httpd.shutdown()
+                thread.join()
+                httpd.server_close()
 
 
 class NotFakeTest(DemoCase):

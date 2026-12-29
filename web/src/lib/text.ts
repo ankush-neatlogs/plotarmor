@@ -1,6 +1,8 @@
 // Text from a run is untrusted. React only ever makes text of it. This file takes care of characters
 // that are invisible or change the direction of the text, and could make a record read as another one.
 
+import { amount } from "./format.ts";
+
 // Joiners and variation selectors stay where they belong: in emoji, and in scripts such as Arabic and
 // Hindi that need them. A soft hyphen is always shown.
 const DECEPTIVE = new RegExp(
@@ -63,6 +65,11 @@ export function withNames(text: string, names: ReadonlyMap<string, string>): str
   const named = text.replace(/\b[\w-]+\b/g, (word) => names.get(word) ?? word);
   return shortIds(named === text ? text : named.charAt(0).toUpperCase() + named.slice(1));
 }
+
+/** Our own sentences name an amount by its fields. A person reads "$20.00" faster than "amount_minor 2000, currency USD". */
+export const withAmounts = (text: string) => text
+  .replace(/\b\w+_minor (\d+), currency ([A-Z]{3})\b/g, (_whole, minor: string, currency: string) => amount(Number(minor), currency))
+  .replace(/\bhas \w+_minor (\d+) and currency ([A-Z]{3})\b/g, (_whole, minor: string, currency: string) => `has an amount of ${amount(Number(minor), currency)}`);
 
 /** Ids of runs and calls, cut so that they can still be told apart in a list. Nothing else is cut: another
  * long number could be the evidence. */
