@@ -23,16 +23,20 @@ MAX_ERROR_CHARS = 4_000
 REDACTED = "[redacted]"
 _PIECE = 4  # so many characters in a row of a hidden value are taken out, such as the end of a card
 _MAX_HIDDEN = 100_000  # characters in all forms of the hidden values. Above that, the whole text goes
+# Whatever stands before it, such as the name of a provider, a name with one of these ends is a secret.
 _SECRET = re.compile(
-    r"(x?(api|access|private|secret|client|auth|session|refresh|id|bearer)?"
-    r"(password|passwd|passphrase|secret|secretkey|token|apikey|accesskey|privatekey|authorization"
-    r"|credentials?|cookie|setcookie))"
+    r".*(password|passwd|pwd|passphrase|secret|(api|access|secret|private)key|credentials?|token)"
+    r"|x?(api|access|private|secret|client|auth|session|refresh|id|bearer|proxy)?(authorization|(set)?cookie)"
 )
+# The place in a long list is needed as evidence, and opens nothing.
+_PAGING = re.compile(r".*(next|previous|page|pagination|cursor|continuation|sync)token")
 
 
 def is_secret(name: str) -> bool:
-    """`Api-Key`, `api_key` and `apiKey` are one name. `next_page_token` is not a secret."""
-    return _SECRET.fullmatch(re.sub(r"[-_ ]", "", name).lower()) is not None
+    """`Api-Key`, `api_key` and `apiKey` are one name, and `openai_api_key` is a secret too.
+    `next_page_token` is not."""
+    plain = re.sub(r"[-_ ]", "", name).lower()
+    return _SECRET.fullmatch(plain) is not None and _PAGING.fullmatch(plain) is None
 
 
 # --- Values with a JSON form ---------------------------------------------------------------------
