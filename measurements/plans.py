@@ -8,6 +8,7 @@ describes no run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -20,7 +21,9 @@ from typing import Any
 FILE = Path(__file__).with_suffix(".json")
 MODELS = Path(__file__).parent / "tau2" / "models.json"
 FULL = re.compile(r"[0-9a-f]{40}")
+HASH = re.compile(r"[0-9a-f]{64}")
 SHA256 = "PLOTARMOR_PLAN_SHA256"  # the starter tells its runners from which plan it started them
+_PIN_FIELDS = ("commit", "shield_tree")
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class Plan:
     own: Mapping[str, Any]  # the rest of this plan
     stop_at: datetime | None = None  # nothing runs after this
     shield_tree: str | None = None  # the git tree of src/plotarmor/shield at the pinned commit
+    plan_sha256: str = ""  # of all that the file says about this plan, without the pin
 
     @property
     def first(self) -> bool:
@@ -75,6 +79,7 @@ def read(content: bytes) -> tuple[Plan, ...]:
                 given,
                 datetime.fromisoformat(shield["stop_at"]) if "stop_at" in shield else None,
                 tree,
+                _sha256(data, given),
             )
         )
     taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]
@@ -100,19 +105,33 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
 
 
 def check_start(plan: Plan, *records: Mapping[str, Any]) -> str:
-    """What each side noted when it started: the PlotArmor of the plan, with its Shield, and one and the same
-    plan file. Returns the hash of that file."""
+    """What each side noted when it started: the PlotArmor of the plan, with its Shield, and the hash of the
+    plan, which it returns. Another plan may join the file later, so the hash is not that of the file."""
+    if not plan.commits or (not plan.first and not plan.shield_tree):
+        raise NoPlan("the plan is open: it has no complete PlotArmor and Shield pin")
+    if not HASH.fullmatch(plan.plan_sha256) or plan.plan_sha256 == "0" * 64:
+        raise NoPlan("the plan has no valid hash")
     for record in records:
         shield = record["trees"]["src/plotarmor/shield"]
-        if record["commit"] not in plan.commits or shield != plan.shield_tree:
+        if record["commit"] not in plan.commits or (not plan.first and shield != plan.shield_tree):
             raise ValueError(
                 f"started by PlotArmor {record['commit']} with the Shield {shield}. The plan has {plan.commits[0]} "
                 f"with {plan.shield_tree}"
             )
-    hashes = {record.get("plan_sha256") for record in records}
-    if len(hashes) != 1 or not isinstance(sha := hashes.pop(), str):
-        raise ValueError("the sides were not all started from one plan, with python -m measurements.start")
-    return sha
+    hashes = [record.get("plan_sha256") for record in records]
+    if not hashes or any(not isinstance(value, str) or not HASH.fullmatch(value) or value == "0" * 64 for value in hashes):
+        raise ValueError("the sides were not all started from one valid plan hash")
+    if len(set(hashes)) != 1 or hashes[0] != plan.plan_sha256:
+        raise ValueError("the sides were not all started from this plan as it stands in the file now")
+    return hashes[0]
+
+
+def _sha256(data: Mapping[str, Any], given: Mapping[str, Any]) -> str:
+    """Of what this plan rests on: its own row, its model, its benchmark and its Shield. The pin is filled in
+    later, so it does not count."""
+    shield = {name: value for name, value in data["shields"][given["shield"]].items() if name not in _PIN_FIELDS}
+    about = [given, data["models"][given["model"]], data["benchmarks"][given["benchmark"]], shield]
+    return hashlib.sha256(json.dumps(about, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def gets_seed(plan: Plan) -> bool:

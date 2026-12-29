@@ -348,6 +348,31 @@ class JobEvidenceTest(unittest.TestCase):
         self.assertEqual(w.call("later"), first)
         self.assertEqual(w.calls, 1)
 
+    def test_a_status_that_names_another_effect_than_its_result_proves_nothing(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, read_back=None, effect_id_field="parcel")
+        first = w.call()
+        w.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", first | {"parcel": "P-8"})
+        with self.assertRaises(WriteRefused):
+            w.call("contradicts itself")
+        slot = w.slots()[0]
+        self.assertEqual((slot.state, slot.effect_id, slot.result), (ActionState.UNCERTAIN, None, None))
+        w.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", first | {"parcel": "P-9"})
+        self.assertEqual(w.call("later")["parcel"], "P-9")
+        self.assertEqual((w.slots()[0].effect_id, w.calls), ("P-9", 1))
+
+    def test_the_result_of_another_job_proves_nothing(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, read_back=None)
+        first = w.call()
+        w.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", first | {"job": "J-2"})
+        with self.assertRaises(WriteRefused):
+            w.call("about J-2")
+        slot = w.slots()[0]
+        self.assertEqual((slot.state, slot.effect_id, slot.result), (ActionState.UNCERTAIN, None, None))
+        w.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", {"state": "queued"} | first)
+        self.assertEqual((w.call("later"), w.calls), (first, 1))
+
     def test_a_job_id_reused_for_another_order_cannot_free_the_first_slot(self) -> None:
         w = self.world
         first = w.call()

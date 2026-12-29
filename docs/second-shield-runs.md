@@ -12,6 +12,8 @@ Written on 29 December 2026, before any of these runs. The plan itself is data: 
 | ACID-Bench | 156: 52 scenarios, three repeats | $4,000 | $20 |
 | tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $6,000, and $20 for the customer | $30, with the customer |
 
+Claude Haiku 5.5 and Qwen3.8 Flash run SafeRetry-Bench too, as with the first Shield: the same 300 runs a side, $5 each, through OpenRouter.
+
 - **Two sides:** without PlotArmor, and with it in guard mode. Both start together, so a change of the provider meets both. Both are new. No side is taken from the first runs. This holds for every row but one:
 - **The one row with a single new side:** SafeRetry with declarations version 2 (BENCH-098) runs only with PlotArmor. It is compared with the side without PlotArmor of version 1, which is stored and ran earlier, at worst on another day. A change of the provider in between would look like an effect of PlotArmor. The report says so, and this row is never the headline.
 - **PlotArmor:** one full commit for everything. It is pinned when the large Shield is clean, by 30 December 2026, 10:00 IST at the latest. Until then the plan is open: nothing starts, and every report refuses it.
@@ -23,7 +25,7 @@ Written on 29 December 2026, before any of these runs. The plan itself is data: 
 ## Pin
 
 1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, and `shields.second.shield_tree` to what `git rev-parse $PIN:src/plotarmor/shield` prints, each with all 40 characters. Nothing else changes. Commit this on `main`.
-2. Make a clean worktree at the pinned commit itself, and start everything there. A commit cannot hold its own name, so the plan in that worktree is still open. `--plans` gives the pinned one from `main`. A start is refused if the plan is open, if the worktree is another commit or was changed, if the Shield on the disk is not the one of the plan, or if the two plans differ in more than the pin. The file is read once. Its hash goes into the record of every run, and the reports need the same hash on both sides, so do not change the file between the starts.
+2. Make a clean worktree at the pinned commit itself, and start everything there. A commit cannot hold its own name, so the plan in that worktree is still open. `--plans` gives the pinned one from `main`. A start is refused if the plan is open, if the worktree is another commit or was changed, if the Shield on the disk is not the one of the plan, or if its plan there differs in more than the pin. The file is read once. The hash of the plan goes into the record of every run, and the reports need the same hash on both sides and in the file. It covers the row of the plan, its model, its benchmark and its Shield, without the pin. So other plans may join the file later, and nothing of this one may change.
 
 ```sh
 PIN=...                                   # all 40 characters
@@ -49,7 +51,7 @@ One command starts both sides of one benchmark, the second ten seconds after the
 
 A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it ends. A second one through the same provider is refused and starts nothing. A run with another runner takes the same file, or it must wait. Reviewers on Astra use this gateway too, without the lock: keep them few while Astra runs.
 
-**The order:** SafeRetry with both models first, because it is complete after about 20 minutes. Then ACID, then tau2. If the pin comes later than 10:00 IST, only SafeRetry runs.
+**The order:** SafeRetry with all four models first, because it is complete after about 20 minutes for each. Then the benchmark of the whole product, then tau2. ACID only if there is time. If the pin comes later than 10:00 IST, only SafeRetry runs.
 
 ```sh
 .venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS --try      # the small trial, then look at it
@@ -60,7 +62,7 @@ A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it end
 .venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS
 ```
 
-The same six commands with `deepseek-1214` in place of `astra`.
+The same six commands with `deepseek-1214` in place of `astra`. Then the first two with `haiku`, and after them with `qwen`: they share the lock of OpenRouter with DeepSeek, so they run one after the other.
 
 - **After each trial** check: both sides ended with 0; the logs in `$EXT/logs` name the right model; the ledger has one `settle` for each `reserve`. The trial of SafeRetry is 8 runs a side that count and are not repeated. The trials of ACID and tau2 are kept apart and never count.
 - **If one side ends with anything but 0, the other one is ended too:** half a comparison is no result and costs money. What has run stays, as "not complete".
@@ -113,4 +115,4 @@ T=$EXT/tau2/runs/second-shield-astra/simulations
 - **GPT-6.3 Astra is reported as served by a third-party gateway.** It gets no seed. In tau2, seed 300 fixes only the customer and the pairing. SafeRetry and ACID send no seed to any model.
 - **Each report counts the requests that were refused or failed,** by the reason in the ledger. They are no result of the agent.
 - **ACID** is compared only for the tasks of the plan: each grade names the commit of the benchmark, its task texts and its shop, and the report needs the checkout without a change.
-- **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.
+- **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. It goes on in the same way with a conversation that was cut off when a run was stopped, and counts that apart. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.

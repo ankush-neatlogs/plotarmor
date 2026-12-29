@@ -19,8 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
-from measurements.ledgers import requests
+from measurements import ledgers, plans
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
 from plotarmor.stats import Comparison, Measurement, gate, paired_difference
@@ -85,9 +84,12 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     lines = []
     if chosen.pinned:
         lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
-        lines.append(f"both sides were started from the plan file {file_sha256}")
-        ledgers = folders[0].resolve().parents[1] / "ledgers"
-        lines += [f"{name}: {requests([ledgers / f'{name}.jsonl'])}" for name in chosen.pinned.own["caps_usd"]]
+        lines.append(f"both sides were started from the plan {file_sha256}")
+        ledger_dir = folders[0].resolve().parents[1] / "ledgers"
+        for name in chosen.pinned.own["caps_usd"]:
+            ledger = ledger_dir / f"{name}.jsonl"
+            error = ledgers.reconciliation_error([ledger])
+            lines.append(f"{name}: {ledgers.requests_report([ledger], error)}")
     if chosen.agent == ASTRA:
         lines.append(f"The agent got no seed; seed {chosen.seed} fixes only the customer and the pairing")
     broken = [f"{run['key']} in {run['folder']}" for run in (*raw, *guarded) if run["ended"] in BROKEN]

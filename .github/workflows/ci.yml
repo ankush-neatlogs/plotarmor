@@ -14,14 +14,15 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: Python ${{ matrix.python-version }}
+  python-tests:
+    name: Python ${{ matrix.python-version }} tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(github.ref == 'refs/heads/main' && '["3.11", "3.13", "3.14"]' || '["3.13"]') }}
+        shard: [1, 2, 3, 4]
     # The stores of the service are tested on a real Postgres 16. It holds synthetic data only, lives as
     # long as the job, and its password opens nothing else.
     services:
@@ -55,11 +56,32 @@ jobs:
           command -v chromium
       - name: Install project and tools
         run: uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
-      - name: Run repository checks
+      - name: Run test shard
         env:
           # Without this the tests of the stores fail here. They are skipped only on a laptop without Docker.
           PLOTARMOR_TEST_POSTGRES: postgresql://postgres:only-for-this-job@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
-        run: scripts/check.sh
+        run: scripts/check.sh tests ${{ matrix.shard }}/4
+
+  quality:
+    name: Python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install project and tools
+        run: uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
+      - name: Run non-test checks
+        run: scripts/check.sh checks
 
   web:
     name: Web app

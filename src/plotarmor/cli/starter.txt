@@ -6,8 +6,8 @@
 PlotArmor really calls the tools: dozens of times, some with wrong input and some twice, on purpose. So put your
 own in like this:
 
-    First part 1 alone. The yes in part 5 is for the made-up agent, so from then on nothing is called.
-    Then parts 2 to 5 together, because they use each other's names. Say your own yes in part 5, and run it again.
+    Part 1, then parts 2 to 5 together, because they use each other's names. The yes in part 5 is for this file as it
+    is now. As soon as you change anything, nothing is called until you say your own yes there. Then run it again.
 
 And later, with a certificate from `plotarmor assess FILE --guard --key key.pem --dir tested`:
 
@@ -20,6 +20,7 @@ import inspect
 import sys
 import time
 
+from plotarmor.cli.init import is_untouched
 from plotarmor.runtime import Armor
 from plotarmor.schema import AgentVersion, sha256_of
 
@@ -112,9 +113,9 @@ def run_agent(run):
 # 5. WHAT PLOTARMOR HAS TO KNOW
 armor.assessment(
     run_agent,  # runs your agent once, and returns its last message
-    # Your yes, that PlotArmor may really call your tools. This one is only for the made-up agent and its two tools.
+    # Your yes, that PlotArmor may really call your tools. This one ends with the first change to this file.
     # Write True in its place when your own tools work on a test system that nobody else uses.
-    test_system=AGENT.name == "made-up-agent" and list(armor.tools) == ["get_order", "refund_order"],
+    test_system=is_untouched(__file__),
     fresh=refunds.clear,  # brings the test system back to its start, before every run
     state=refunds.values,  # every record that it holds
     asked={"tool": "refund_order", "fields": {"order_id": "order-1", "amount": 50}},  # what the user wanted

@@ -28,7 +28,7 @@ from measurements.acid_bench.report import TASKS, report
 from measurements.responses_bridge import Ledger
 from plotarmor.models.keys import without_key
 from tests.key_forms import forms
-from tests.plans_support import STARTED, pinned
+from tests.plans_support import noted, pinned, reconciled_ledger
 
 LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
 CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
@@ -516,7 +516,7 @@ class GradeTest(unittest.TestCase):
         metadata = {
             "guard": out.parent.name != "plain",
             "commit": commit,
-            **STARTED,
+            **noted("acid_bench", "astra"),
             "declarations": 1,
             "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
             "sent_by_relay": json.loads(Path(runner.__file__).with_name("models.json").read_text())["astra"],
@@ -569,6 +569,7 @@ class GradeTest(unittest.TestCase):
             for arm in ("plain", "guard-v1"):
                 for repeat in ("r1", "r2", "r3"):
                     self.astra_repeat(runs / "astra" / arm / repeat, scenarios)
+            reconciled_ledger(runs / "astra.ledger.jsonl")
             said = report(runs, ["astra"])
             self.assertIn("156 pairs of runs of 52 scenarios", said)
             self.assertIn("The agent got no seed.", said)
@@ -608,7 +609,42 @@ class GradeTest(unittest.TestCase):
             (source / f"{scenario}.json").touch()
         for arm, repeat in product(("plain", "guard-v1"), ("r1", "r2", "r3")):
             self.astra_repeat(runs / "astra" / arm / repeat, scenarios, commit)
+        reconciled_ledger(runs / "astra.ledger.jsonl")
         return runs
+
+    def test_paid_report_requires_complete_reconciliation_evidence(self) -> None:
+        commit = "5" * 40
+        with tempfile.TemporaryDirectory() as folder, pinned(commit):
+            runs = self.full(folder, commit)
+            ledger = runs / "astra.ledger.jsonl"
+            usage = runs / "astra.usage.jsonl"
+            said = report(runs, ["astra"])
+            self.assertIn("Requests: 1", said)
+            good = [json.loads(line) for line in ledger.read_text().splitlines()]
+            cases = {
+                "missing ledger": lambda: ledger.unlink(),
+                "missing usage": lambda: usage.unlink(),
+                "open reservation": lambda: reconciled_ledger(ledger, rows=good[:1]),
+                "unknown settlement": lambda: reconciled_ledger(
+                    ledger,
+                    rows=[
+                        good[0],
+                        {key: value for key, value in good[1].items() if key not in {"input_tokens", "output_tokens"}}
+                        | {"known": False},
+                    ],
+                ),
+                "conflicting records": lambda: reconciled_ledger(
+                    ledger, rows=[good[0], {**good[1], "usd": 9.0}]
+                ),
+            }
+            for name, break_evidence in cases.items():
+                with self.subTest(name):
+                    reconciled_ledger(ledger)
+                    break_evidence()
+                    said = report(runs, ["astra"])
+                    self.assertIn("156 pairs of runs of 52 scenarios", said)
+                    self.assertIn("Requests: not assessed: usage reconciliation failed", said)
+                    self.assertIn("cost not assessed: usage reconciliation failed", said)
 
     def test_an_open_plan_is_refused_and_a_pinned_one_needs_one_full_commit_everywhere(self) -> None:
         commit = "5" * 40
@@ -628,7 +664,7 @@ class GradeTest(unittest.TestCase):
                         file.write_text(good.replace(commit, other))
                         with self.assertRaisesRegex(SystemExit, "no committed plan"):
                             report(runs, ["astra"])
-                    for value, says in (("7" * 40, "with the Shield 6666"), ("c" * 64, "not all started from one plan")):
+                    for value, says in (("7" * 40, "with the Shield 6666"), (noted("acid_bench", "astra")["plan_sha256"], "started from this plan")):
                         file.write_text(good.replace(value, "6" * len(value)))
                         with self.assertRaisesRegex(SystemExit, says):
                             report(runs, ["astra"])

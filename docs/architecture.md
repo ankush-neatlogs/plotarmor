@@ -247,7 +247,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 | Anything else | Unknown | Refuse as uncertain |
 
 - If the tool has neither a `read_back` nor a total (below), the read-back raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
-- The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
+- The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field` or another identity. Then none of its effects count, and neither does an effect that is missing from it.
 - The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
 - When a write is found and another equal one of this action is still in doubt, the Shield goes on to that one before it answers. If it was lost, this call makes it.
 - "Start again" means a new read and then a new `claim`. A read that is newer than the claim can show the effect of a slot that the claim does not know. A read that is older than another slot's `read_back` finish is too old for the same reason.

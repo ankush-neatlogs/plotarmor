@@ -289,7 +289,7 @@ A tool can answer with success, but about another order, for example because two
 - If `read_back` finds the effect, the next call gets it.
 - If it finds nothing, that does not mean "it did not happen", however long ago it was. The write is refused as uncertain and never made again, also after a restart. A person looks and [settles it](#settling-a-write-in-doubt).
 - A total that has moved by exactly this write settles it, and one that has not moved says nothing.
-- A job is not followed if the tool accepted it for another order, or if its result is about another one.
+- A job is not followed if the tool accepted it for another order. A result of `job_status` that is about another order, another job or another effect than the status itself proves nothing.
 - The effect that is found is never given to an equal write of another task whose answer got lost. That one is refused until this one is settled.
 
 PlotArmor compares each field in `identity_fields` that the answer has at its top level, under the same name:

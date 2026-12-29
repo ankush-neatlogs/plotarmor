@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -29,7 +28,7 @@ from measurements.saferetry import report
 from measurements.saferetry import run as runner
 from measurements.tau2 import declarations_2, tasks
 from measurements.tau2.guard import sha256_of
-from tests.plans_support import SHIELD, STARTED, TREES, pinned
+from tests.plans_support import SHIELD, TREES, noted, pinned, reconciled_ledger
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 SECOND = "5" * 40
@@ -60,6 +59,42 @@ class PlansTest(unittest.TestCase):
             for recorded in ([], [None], [SECOND[:7]], [SECOND + "+changes"], [SECOND, "6" * 40]):
                 with self.subTest(recorded=recorded), self.assertRaisesRegex(plans.NoPlan, "no committed plan"):
                     plans.find("tau2", "astra", recorded)
+
+    def test_a_start_is_bound_to_its_own_plan_and_not_to_the_others_in_the_file(self) -> None:
+        data = json.loads(plans.FILE.read_text(encoding="utf-8"))
+        data["shields"]["second"].update(commit=SECOND, shield_tree=SHIELD)
+
+        def plan() -> plans.Plan:
+            (one,) = [p for p in plans.read(json.dumps(data).encode()) if (p.benchmark, p.model, p.shield) == ("tau2", "astra", "second")]
+            return one
+
+        record = {"commit": SECOND, "trees": TREES, "plan_sha256": noted("tau2", "astra")["plan_sha256"]}
+        self.assertEqual(plans.check_start(plan(), record), record["plan_sha256"])  # the pin is not in the hash
+        # Another plan joins the file while the first runs are stored already, and another benchmark changes.
+        data["plans"].append({"benchmark": "acid_bench", "model": "haiku", "shield": "second", "caps_usd": {"haiku": 1}})
+        data["benchmarks"]["acid_bench"]["repeats"] = 9
+        self.assertEqual(plans.check_start(plan(), record), record["plan_sha256"])
+        for change in (
+            lambda: next(p for p in data["plans"] if (p["benchmark"], p["model"], p["shield"]) == ("tau2", "astra", "second")).update(at_a_time=9),
+            lambda: data["benchmarks"]["tau2"].update(trials=9),
+            lambda: data["models"]["astra"].update(reserved_output_tokens=9),
+            lambda: data["shields"]["second"].update(stop_at="2999-01-01T00:00:00+05:30"),
+        ):
+            before = json.dumps(data)
+            change()
+            with self.assertRaisesRegex(ValueError, "started from this plan"):
+                plans.check_start(plan(), record)
+            data = json.loads(before)
+
+    def test_open_or_null_pins_cannot_support_a_start_record(self) -> None:
+        plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
+        record = {"commit": SECOND, "trees": {"src/plotarmor/shield": SHIELD}, "plan_sha256": "a" * 64}
+        with self.assertRaisesRegex(plans.NoPlan, "plan is open"):
+            plans.check_start(plan, record)
+        with pinned(SECOND):
+            plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
+            with self.assertRaisesRegex(ValueError, "valid plan hash"):
+                plans.check_start(plan, {**record, "plan_sha256": "0" * 64})
 
     def test_the_first_shield_keeps_its_own_plans(self) -> None:
         """Its results are not taken for those of the second one, and nobody can pin the second to its commit."""
@@ -212,7 +247,7 @@ class StartTest(unittest.TestCase):
                 self.assertNotEqual(ended, 0)
                 self.assertIn(says, said)
             raised = json.loads(json.dumps(later))
-            raised["plans"][-1]["caps_usd"]["astra"] = 9999
+            next(p for p in raised["plans"] if (p["benchmark"], p["model"], p["shield"]) == ("saferetry", "astra", "second"))["caps_usd"]["astra"] = 9999
             self.assertIn("in more than the pin", give(raised, SECOND)[1])
             started.assert_not_called()
             self.assertEqual(give(later, SECOND)[0], 0)
@@ -333,7 +368,8 @@ class StartTest(unittest.TestCase):
         self.assertEqual(len(reads), 1)
         self.assertIn("1500", work.raw[0].arguments)
         self.assertNotIn("9999", work.raw[0].arguments)
-        self.assertEqual(sha256, hashlib.sha256(content).hexdigest())
+        (plan,) = [p for p in plans.read(content) if (p.benchmark, p.model, p.shield) == ("saferetry", "astra", "second")]
+        self.assertEqual(sha256, plan.plan_sha256)
 
     def test_the_hash_of_the_plan_reaches_the_runners(self) -> None:
         with tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout"):
@@ -461,7 +497,7 @@ class SafeRetryReportTest(unittest.TestCase):
             if side in ("both", file.stem):
                 change(runs[0])
             file.write_text("".join(json.dumps(run) + "\n" for run in runs), encoding="utf-8")
-            note = {"commit": SECOND, "guard": with_guard, **STARTED}
+            note = {"commit": SECOND, "guard": with_guard, **noted("saferetry", "deepseek-1214")}
             report.started(file).write_text(json.dumps(note), encoding="utf-8")
 
     def compare(self) -> str:
@@ -474,14 +510,20 @@ class SafeRetryReportTest(unittest.TestCase):
 
     def test_a_complete_pair_of_the_plan_is_compared(self) -> None:
         self.write()
-        said = self.compare()
-        self.assertIn("The agent got no seed", said)
-        self.assertIn("requests: not assessed", said)
         folder = self.raw.resolve().parent
         ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
+        reconciled_ledger(ledger)
         self.addCleanup(ledger.unlink, missing_ok=True)
+        self.addCleanup(ledger.with_name(f"{folder.name}.usage.jsonl").unlink, missing_ok=True)
+        said = self.compare()
+        self.assertIn("The agent got no seed", said)
+        self.assertIn("requests: 1", said)
         ledger.write_text('{"kind": "reserve"}\n{"kind": "settle", "known": false, "note": "rate_limit"}\n')
-        self.assertIn("requests: 1, of which 1 were refused or failed (1 rate_limit)", self.compare())
+        broken = self.compare()
+        self.assertIn("requests: not assessed: usage reconciliation failed", broken)
+        self.assertIn("raw counts: requests: 1, of which 1 were refused or failed (1 rate_limit)", broken)
+        self.assertIn("all core tasks: 240 pairs of 30 tasks", broken)
+        self.assertNotIn("NOT COMPARED", broken)
         self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)
         self.assertIn("all core tasks: 240 pairs of 30 tasks\n  UNSAFE          120 ->    0   no interval: no_spread", said)
         self.assertIn("NOT COMPARED: no committed plan", report.compare(self.raw, self.guard))
@@ -521,7 +563,7 @@ class SafeRetryReportTest(unittest.TestCase):
             self.write()
             note = report.started(file)
             good = note.read_text()
-            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
+            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), good.replace("7" * 40, "6" * 40), good.replace(noted("saferetry", "deepseek-1214")["plan_sha256"], "d" * 64), None):
                 note.unlink() if bad is None else note.write_text(bad)
                 self.assertIn("NOT COMPARED", self.compare(), (file.name, bad))
 
