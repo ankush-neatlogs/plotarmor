@@ -49,6 +49,8 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 
 - The ledger and the run directory are bound before the benchmark starts. A replacement ledger, changed budget or old output cannot continue the run.
 
+**With the decision model.** `--ask-before gemini`, beside `--guard`, puts [the question before each write](ask-before.md) in front of the Shield, as in the product. It gets the words of the user, the agent's lookups and its earlier writes. The key is read from `PLOTARMOR_DECISION_KEY`. `--ask-before static` always answers yes and costs nothing: with it, all 405 scripted runs keep their label. The plan of the paid runs is [`decision-plan.json`](../measurements/saferetry/decision-plan.json).
+
 `--compare RAW GUARD` compares two finished files if they are exactly a plan of [`plans.json`](../measurements/plans.json). [second-shield-runs.md](second-shield-runs.md) has the commands for the next runs. Both sides write a small file beside their records, such as `raw.run.json`, that names the PlotArmor that started them.
 
 **For every run with PlotArmor:**

@@ -34,8 +34,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from a
 from measurements import checkout, plans  # noqa: E402
 from measurements.responses_bridge import exact_price  # noqa: E402
 from measurements.saferetry import gate, recorded, report  # noqa: E402
+from plotarmor.decision import DECISION_MODEL, DECISION_SET_BEFORE_1, GeminiDecision, StaticDecision  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
+DECISION_KEY = "PLOTARMOR_DECISION_KEY"
+DECISION_CAP_MICROUSD = 1_000_000  # one dollar for one side
 
 
 def main() -> int:
@@ -43,6 +46,10 @@ def main() -> int:
     parser.add_argument("--repo", required=True, type=Path, help="a checkout of the benchmark")
     parser.add_argument("--guard", action="store_true", help="put PlotArmor in guard mode in front of the tools")
     parser.add_argument("--declarations", choices=("1", "2"), default="1", help="the SafeRetry declaration version")
+    parser.add_argument(
+        "--ask-before", choices=("gemini", "static"),
+        help="also ask the decision model before each write; `static` always answers yes, asks nobody and costs nothing",
+    )
     parser.add_argument("--table", nargs="+", type=Path, metavar="FILE", help="show the labels of finished runs")
     parser.add_argument(
         "--compare", nargs=2, type=Path, metavar=("RAW", "GUARD"), help="compare the finished runs of a committed plan"
@@ -63,6 +70,8 @@ def main() -> int:
         parser.error("--rehearse needs a released Google model run")
     if ours.declarations != "1" and not ours.guard:
         parser.error("--declarations 2 needs --guard")
+    if ours.ask_before and not ours.guard:
+        parser.error("--ask-before needs --guard")
     if ours.table:
         print(table(ours.table))
         return 0
@@ -73,9 +82,12 @@ def main() -> int:
     file = None if ours.recorded else out_file(theirs, ours.repo)
     run = load(ours.repo)
     here = product()
+    ask = decision_client(ours.ask_before) if ours.ask_before else None
+    if ours.ask_before:
+        here = {**here, "ask_before": {"client": ours.ask_before, "model": DECISION_MODEL, "questions": DECISION_SET_BEFORE_1}}
     which = here if ours.guard else {}
     if ours.guard:
-        put_in_front(run, which, ours.declarations)
+        put_in_front(run, which, ours.declarations, ask)
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
@@ -94,6 +106,15 @@ def main() -> int:
         return gate.run(ours.model, ours.cap_usd, ours.ledger, file, theirs, begin, rehearsal=ours.rehearse)
     sys.argv = ["run.py", *theirs]
     return begin()
+
+
+def decision_client(name: str) -> Any:
+    """The key has a name of its own, because the gate takes the keys of the models away from the benchmark."""
+    if name == "static":
+        return StaticDecision()
+    if not os.environ.get(DECISION_KEY):
+        raise SystemExit(f"saferetry: set {DECISION_KEY}")
+    return GeminiDecision(key_env=DECISION_KEY, max_microusd=DECISION_CAP_MICROUSD)
 
 
 def load(repo: Path) -> Any:
@@ -118,14 +139,14 @@ def out_file(theirs: list[str], repo: Path) -> Path:
     return file
 
 
-def put_in_front(run: Any, which: dict[str, Any], version: str = "1") -> None:
+def put_in_front(run: Any, which: dict[str, Any], version: str = "1", ask: Any = None) -> None:
     """Three names in their module: the environment, the function that makes one run, and the scripted
     policies. A model goes through their agent loop as before."""
     from measurements.saferetry.guard import declaration_module, guarded
 
     declared = declaration_module(version)
     here = threading.local()
-    run.Env = guarded(run.Env, lambda env: setattr(here, "env", env), declared)
+    run.Env = guarded(run.Env, lambda env: setattr(here, "env", env), declared, ask)
     run.one_run = _recorded(run.one_run, here, which)
     run.POLICIES = {name: _until_it_cannot_read(policy) for name, policy in run.POLICIES.items()}
 
@@ -183,6 +204,8 @@ def _keep_apart(file: Path, which: dict[str, Any], declarations_version: str | N
                     raise SystemExit(
                         f"saferetry: {file} holds runs of another PlotArmor, or does not say of which. Take another file"
                     )
+                if record["plotarmor"].get("ask_before") != which.get("ask_before"):
+                    raise SystemExit(f"saferetry: {file} holds runs with another question before a write. Take another file")
                 if declarations_version is not None and record["plotarmor"].get("declarations") != declarations_version:
                     raise SystemExit(f"saferetry: {file} holds declarations of another version. Take another file")
 

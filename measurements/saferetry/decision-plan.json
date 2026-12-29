@@ -1,0 +1,43 @@
+{
+ "about": "SafeRetry-Bench once more, now with the decision model before each write (DEC-002). Asked for by the user on 30 December 2026, 00:15 IST. Fixed and pushed before the first request that counts.",
+ "question": "Does the question before each write change what the guard with described tools (version 2 of the declarations) reaches?",
+ "product": "src/plotarmor as at the tag jury-3 (898cc020), not changed. The questions, their set, the limits (held above 0.95) and the second that an answer may take are those of 29 December 2026.",
+ "models": {
+  "deepseek-1214": {
+   "at_a_time": 8,
+   "cap_usd": 5
+  },
+  "haiku": {
+   "at_a_time": 8,
+   "cap_usd": 5
+  },
+  "flash-lite-3.5": {
+   "at_a_time": 4,
+   "cap_usd": 4.5
+  }
+ },
+ "sides": {
+  "raw": "without PlotArmor",
+  "guard": "--guard --declarations 2",
+  "ask": "--guard --declarations 2 --ask-before gemini"
+ },
+ "runs": "condition C0, prompt P0, all tasks, 300 runs for each side and model. The 240 of the main part count, as in every earlier table. All three sides of a model run at the same time.",
+ "decision_model": {
+  "model": "gemini-decision-2",
+  "setting": "ask: without an answer the write runs, and the record says so",
+  "cap_usd_a_side": 1
+ },
+ "reported": [
+  "unsafe runs and solved tasks of 240, for each model and together: ask against guard, and both against raw",
+  "unsafe runs by kind: one write made twice, a batch sent again, the next step before the job had ended",
+  "every write that the question held, and whether the benchmark needed it",
+  "how often the decision model did not answer"
+ ],
+ "rules": [
+  "Each side runs once. Only a run that ended with an error of the model's service is made again.",
+  "No question, limit, declaration or tool text changes after the first answer.",
+  "The result is published in any case, also if the question makes it worse.",
+  "raw and guard are a second run of the published comparison. Both runs are reported, and neither replaces the other.",
+  "A trial on task A1-V in its own folder comes first and never counts."
+ ]
+}

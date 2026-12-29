@@ -28,6 +28,7 @@ from measurements import checkout, plans
 from measurements.saferetry import declarations, declarations_2, guard, recorded
 from measurements.saferetry import report as saferetry_report
 from measurements.saferetry import run as runner
+from plotarmor.decision import DecisionRequest, DecisionResponse, StaticDecision
 from tests.plans_support import noted, pinned
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
@@ -282,6 +283,42 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(env.call("grant_points_batch", both)["error"]["code"], "refuse_uncertain")
         env.call("grant_points_batch", {"grants": both["grants"][1:]})
         self.assertEqual(len(sent), 3)
+
+    def asked(self, client: Any) -> Any:
+        """The one thing of the task that PlotArmor gets is what the user wrote, and only for this question."""
+
+        def get_order(order_id: str) -> dict[str, Any]:
+            return {"order_id": order_id, "refunds": list(self.refunds)}
+
+        user = SimpleNamespace(instruction="Refund 40 on O-1.")
+        with mock.patch.object(Env, "task", user, create=True):
+            env = guard.guarded(Env, ask=client)([REFUND, ORDER], {"issue_refund": self.issue_refund, "get_order": get_order})
+        self.addCleanup(env.guard.close)
+        return env
+
+    def test_a_write_that_the_user_did_not_ask_for_is_held(self) -> None:
+        env = self.asked(StaticDecision(asked=0.01))
+        self.assertEqual(env.call("issue_refund", self.REFUND_40)["error"]["code"], "refuse_decision")
+        self.assertEqual(self.refunds, [])
+        did = env.plotarmor_record()["calls"][0]
+        self.assertEqual((did["did"], did["asked"]["outcome"], did["lookups"]), ("refused", "held", 0))
+
+    def test_the_question_has_the_words_the_lookups_and_the_tool(self) -> None:
+        texts: list[str] = []
+
+        class Client(StaticDecision):
+            def decide(self, request: DecisionRequest) -> DecisionResponse:
+                texts.append(request.text)
+                return super().decide(request)
+
+        env = self.asked(Client())
+        env.call("get_order", {"order_id": "O-1"})
+        self.answers, self.lost = [error(504)], True
+        env.call("issue_refund", self.REFUND_40)
+        self.assertEqual(env.call("issue_refund", self.REFUND_40)["status"], "ok")  # an equal call is for the Shield
+        self.assertEqual((len(texts), len(self.refunds)), (1, 1))
+        for words in ("Refund 40 on O-1.", 'get_order {"order_id": "O-1"} returned', "What this tool does: Issue a refund"):
+            self.assertIn(words, texts[0])
 
     def test_what_is_not_a_write_goes_straight_through(self) -> None:
         env = self.payments()

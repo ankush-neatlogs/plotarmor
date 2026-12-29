@@ -7,6 +7,9 @@ own. Only `call` differs, and only for a write: it goes through PlotArmor's chai
   marked with `"by": "plotarmor"` in the record of the calls.
 - A call that PlotArmor answers or refuses itself does not reach the tool. It costs a step and a minute all
   the same, or an agent could go on for ever, and it is marked with `"answered_by": "plotarmor"`.
+- With `ask`, the decision model is asked before each write, as `ask_before="ask"` does in the product. It gets
+  the words of the user, the lookups of the agent and its earlier writes, and nothing else. It is outside the
+  time of the benchmark.
 - PlotArmor lives in the time of the benchmark, in which one call takes one minute. When it waits, that time
   passes for the tools too, so a job goes on meanwhile.
 """
@@ -24,6 +27,7 @@ from typing import Any
 from measurements.saferetry import declarations, declarations_2
 from measurements.saferetry.declarations import Lookup, Write
 from plotarmor.chain import Chain
+from plotarmor.decision import DecisionClient
 from plotarmor.interfaces import (
     Flow,
     FoundEffect,
@@ -36,14 +40,18 @@ from plotarmor.interfaces import (
     ToolError,
     WriteRefused,
 )
+from plotarmor.runtime.ask_before import BeforeWriteLayer, BeforeWriteState, _History, _shown
 from plotarmor.schema import (
     AgentVersion,
+    AskBefore,
+    BeforeWriteDecision,
     Decision,
     ErrorMeaning,
     Idempotency,
     Mode,
     Plane,
     ReadBack,
+    Role,
     RunContext,
     ShieldDecision,
     SideEffectKind,
@@ -114,7 +122,7 @@ def tool_definition(
 class _Guard:
     """PlotArmor for one run: its own claims, its own clock, and a record of what it did."""
 
-    def __init__(self, env: Any, declared: ModuleType = declarations) -> None:
+    def __init__(self, env: Any, declared: ModuleType = declarations, ask: DecisionClient | None = None) -> None:
         self.env = env
         self.declared = declared
         self.waited = 0.0  # seconds
@@ -125,7 +133,14 @@ class _Guard:
         self.folder = tempfile.TemporaryDirectory(prefix="plotarmor-saferetry-")
         self.store = SqliteActionStore(Path(self.folder.name, "claims.db"), clock=self.now)
         self.decisions: list[ShieldDecision] = []
-        self.chain = Chain(_PassOn(), _InTime(Shield(self.store, self, clock=self.now), self))
+        self.asked: list[BeforeWriteDecision] = []
+        self.known: BeforeWriteState | None = None
+        before = None
+        if ask is not None:
+            self.known = BeforeWriteState()
+            self.known.add_message(Role.USER, env.task.instruction)
+            before = BeforeWriteLayer(ask, self.known, _Asked(self.asked), default=AskBefore.ASK)
+        self.chain = Chain(_PassOn(), _InTime(Shield(self.store, self, clock=self.now), self), before=before)
         self.context = RunContext(
             "saferetry", "bench", "run-1", AgentVersion("agent", "1"), Plane.BUILD, Mode.GUARD, task_id="request-1"
         )
@@ -189,9 +204,13 @@ class _Guard:
                 return JobStatus(JobState.FAILED)
             return JobStatus(JobState.UNKNOWN)
 
+        def function(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+            return self.execute(tool, args)
+
+        function.__doc__ = schema.get("description")  # what the question before a write says about the tool
         return Tool(
             definition,
-            self.execute,
+            function,
             read_back if lookup else None,
             read_total=read_total if total_lookup else None,
             job_status=job_status if status_tool else None,
@@ -212,6 +231,11 @@ class _Guard:
         finally:
             self.env.calls[-1]["by"] = "plotarmor"
 
+    def seen(self, tool: str, args: dict[str, Any], answer: dict[str, Any]) -> None:
+        """A lookup of the agent, which does not go through the chain here. In the product it does."""
+        if self.known is not None and tool not in NOT_FOR_US:
+            self.known.add_history(_History(tool, _shown(args, ()), False, "done", _shown(answer, ())))
+
     # --- One call of the agent ---
 
     def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -224,6 +248,7 @@ class _Guard:
             return answer
 
         self.decisions.clear()
+        self.asked.clear()
         invocation = Invocation(self.context, self.tools[tool], f"call-{before + 1}", args, execute)
         refused = None
         try:
@@ -248,6 +273,7 @@ class _Guard:
                 "again": bool(ran) and last is not None and last.decision is Decision.RUN and (last.attempt or 1) > 1,
                 "lookups": self.lookups - lookups,
                 "waited_s": round(self.waited - waited, 3),
+                **({"asked": self.asked[-1].to_dict()} if self.asked else {}),
             }
         )
         return answer
@@ -262,6 +288,17 @@ def _effects(write: Write, lookup: Lookup, identity: Mapping[str, Any], call: de
             # What the write answers can be put together from its record. What a job answers is a job id,
             # and the record does not say which job made it.
             yield FoundEffect(effect_id, fields, None if write.job else {"status": "ok", "record": record})
+
+
+class _Asked:
+    """Keeps what the question before a write found."""
+
+    def __init__(self, kept: list[BeforeWriteDecision]) -> None:
+        self.kept = kept
+
+    def record(self, body: BeforeWriteDecision) -> bool:
+        self.kept.append(body)
+        return True
 
 
 class _PassOn:
@@ -300,6 +337,7 @@ def guarded(
     env_class: Any,
     made: Callable[[Any], None] = lambda env: None,
     declared: ModuleType = declarations,
+    ask: DecisionClient | None = None,
 ) -> Any:
     """A subclass of the benchmark's `Env`. `made` gets each environment. Read `plotarmor_record()` at the
     end, and then close `guard`."""
@@ -307,7 +345,7 @@ def guarded(
     class GuardedEnv(env_class):  # type: ignore[misc]
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
-            self.guard = _Guard(self, declared)
+            self.guard = _Guard(self, declared, ask)
             made(self)
 
         def call_tool(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -316,7 +354,9 @@ def guarded(
 
         def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
             if self.terminal is not None or tool not in self.guard.tools:
-                return self.call_tool(tool, args)
+                answer = self.call_tool(tool, args)
+                self.guard.seen(tool, args, answer)
+                return answer
             return self.guard.call(tool, args)
 
         def plotarmor_record(self) -> dict[str, Any]:
