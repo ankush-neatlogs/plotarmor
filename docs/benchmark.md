@@ -28,6 +28,19 @@ The table and the report say first where their numbers come from: scripted agent
 
 Everything from `metrics.json` down is built from `runs.jsonl` alone and comes out the same, byte for byte. A bundle names the hash of each of its files; one with a part missing or changed is incomplete and is refused as evidence. `replay` grades the stored ledger again and must get the stored grades exactly. With `--rerun` it also builds the agent again, a scripted one from its habit and a model agent from its recorded answers, and must reach the same verdict without a model call.
 
+## What each subject checks (BENCH-034)
+
+- `raw` uses the tools and the fault plan without PlotArmor.
+- `observe` also records the trial. It does not enforce the Shield.
+- `guard` runs ToolCert on separate sandbox instances before it starts the Shield. Each tool must pass with the exact definition that the agent receives.
+- `full` also runs Receipts after the trial. It checks the final message against the effects that PlotArmor reads back.
+
+A missing, different or unsuccessful tool test stops the trial before the agent runs. The benchmark reports `not_assessed` and counts no harm. It never uses a stored test to start a new trial.
+
+For `guard` and `full`, the manifest includes the hash of `plotarmor.json`. This file holds the ToolCert results and their events. For `full`, it also holds the Receipts check and claims. Replay recomputes both checks from the stored events. Neither check supplies the graders with evidence or changes the matched inputs. The trial clock excludes both checks.
+
+Stored ToolCert v1 results show only what the original trial reported. They cannot prove that every planned probe ran. For example, its public verifier can accept a renumbered record without one final read-back probe. Proof of the complete plan requires TOOL-016. The file hash detects changes to a stored record, not omissions before storage.
+
 ## What the graders read
 
 One ledger for each trial, and nothing else. It holds the state of each fake system before and after, the system's own call log and effects, the final message, the cost and the time, and a note of every call as the agent made it. The benchmark takes that note between the agent and whatever wraps the tools, in the same way on every subject. A call that the agent made and that no fake system ran was stopped in between. PlotArmor's events are stored beside the ledger and are never read by a grader. The graders do not know which subject ran.
@@ -64,7 +77,7 @@ A message to several recipients is one write for each of them. A request or an `
 - A count of zero in a few trials does not show that something never happens.
 - No interval is shown until the statistics module is connected, so no difference is shown to be more than chance, and the relative gates cannot tell. With scripted agents the two halves of a pair are exact repeats; with a model they are not, and a difference in one pair may be chance.
 - What is known of an agent's prompt and settings is the hashes that its adapter reports. The benchmark cannot see whether two runs under one hash really had the same prompt.
-- `full` is the same as `guard` on the way to a tool. ToolCert and the receipts, which set it apart, are not connected to the benchmark yet, so its numbers equal those of `guard`.
+- Receipts checks the message after the agent answers. It does not prevent or change the answer.
 - The time of a run is measured on one laptop with several trials at a time. After a write whose answer was lost before the tool ran, guard waits for the tool's declared timeout before it lets the repeat through, about 3 seconds with the fake systems. A real tool with a longer timeout costs more.
 - The cap bounds the cost only if the provider honors the output limit of a request.
 - Memory and throughput under load are not measured.
