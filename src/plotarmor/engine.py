@@ -62,7 +62,10 @@ def check_run(run: Run) -> RunResult:
     findings = _order_findings(run, findings)
     findings = [
         replace(finding, required=False)
-        if finding.required and _optional_for_run(replace(finding, required=False), run, findings, actions)
+        if finding.required
+        and _optional_for_run(
+            replace(finding, required=False), run, findings, actions, receipts
+        )
         else finding
         for finding in findings
     ]

@@ -3,10 +3,12 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 from plotarmor.contract import (
+    CHECKS,
     RUN_CHECKS,
     TOOL_CHECKS,
     Action,
@@ -18,6 +20,7 @@ from plotarmor.contract import (
     RunResult,
     Source,
     Status,
+    _optional_for_run,
     canonical_json,
 )
 from plotarmor.engine import check_run
@@ -1441,6 +1444,23 @@ class MissingEvidenceTest(EngineTest):
             data = timeout_run(same_key=False)
             del data["effects"][index]
             self.finding(self.check(data, "BLOCK"), check, "inconclusive")
+
+
+class OnlyTheseMayStayOpen(unittest.TestCase):
+    def test_a_missing_key_opens_no_other_check(self) -> None:
+        """The action is right and has no key. That makes the missing key a risk, and nothing else milder."""
+        data = run_dict()
+        data["calls"][0]["idempotency_key"] = None
+        run = Run.from_dict(data)
+        result = check_run(run)
+        self.assertIs(next(f for f in result.findings if f.check == "toolcert.idempotency").required, False)
+        may = {"toolcert.idempotency", "receipts.final_claims", "outcome.requested_effects", "chaos.recovery"}
+        for finding in result.findings:
+            if finding.check in may or not CHECKS[finding.check]:
+                continue
+            with self.subTest(finding.check):
+                worse = replace(finding, status=Status.NOT_MET, required=False)
+                self.assertFalse(_optional_for_run(worse, run, result.findings, result.actions, result.receipts))
 
 
 if __name__ == "__main__":

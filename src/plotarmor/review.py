@@ -585,6 +585,12 @@ def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
     if result.verdict is Verdict.PASS:
         return "everything that was checked is proven."
     if result.verdict is Verdict.WARN:
+        open_job = next(
+            (answer for answer in answers if answer.check == "outcome.requested_effects" and not answer.required),
+            None,
+        )
+        if open_job is not None and open_job.status is Status.NOT_MET:
+            return "The job is open: asked for, not done, and the agent said so."
         open_ = [a for a in answers if not a.good]
         claim = next((a.why for a in open_ if a.check == CLAIMS and a.why), None)
         if claim:
