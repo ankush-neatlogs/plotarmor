@@ -1,0 +1,91 @@
+"""API keys. A key is shown once, when it is made, and only its SHA-256 is stored.
+
+A key is 32 random bytes, so a plain hash cannot be turned back into it, and no slow hash is needed.
+The project of a request comes from its key and from nothing else.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from plotarmor.storage.database import Database
+
+SCOPES = ("ingest", "read", "assess", "admin")
+PREFIX = "pa_"
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """Whom a key speaks for."""
+
+    org_id: str
+    project_id: str
+    key_id: str
+    scopes: frozenset[str]
+
+
+def sha256_of_key(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def create_key(
+    database: Database, org_id: str, project_id: str, scopes: Iterable[str], label: str = ""
+) -> tuple[str, Principal]:
+    """Make a key for a project, and with it the project if this is its first. The key itself is
+    returned here and can never be read again."""
+    scopes = frozenset(scopes)
+    if not scopes or not scopes <= set(SCOPES):
+        raise ValueError(f"a key needs at least one of the scopes {', '.join(SCOPES)}")
+    if not org_id.strip() or not project_id.strip():
+        raise ValueError("a key needs an organization and a project")
+    key_id = f"key-{secrets.token_hex(6)}"
+    key = f"{PREFIX}{secrets.token_urlsafe(32)}"
+    with database.project(org_id, project_id) as cursor:
+        cursor.execute(
+            "INSERT INTO plotarmor.api_keys (org_id, project_id, key_id, key_sha256, scopes, label) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (org_id, project_id, key_id, sha256_of_key(key), sorted(scopes), label),
+        )
+    return key, Principal(org_id, project_id, key_id, scopes)
+
+
+def find_key(database: Database, key: str) -> Principal | None:
+    """Whom the key speaks for. None if nobody has it, or if it was revoked or has expired."""
+    wanted = sha256_of_key(key)
+    with database.key(wanted) as cursor:
+        cursor.execute(
+            "SELECT org_id, project_id, key_id, scopes FROM plotarmor.api_keys WHERE key_sha256 = %s "
+            "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+            (wanted,),
+        )
+        rows = cursor.fetchall()
+    if len(rows) != 1:  # two projects with one key cannot happen. If it does, it speaks for neither
+        return None
+    org_id, project_id, key_id, scopes = rows[0]
+    return Principal(org_id, project_id, key_id, frozenset(scopes))
+
+
+def count_keys(database: Database, org_id: str, project_id: str) -> int:
+    """How many keys of the project can still be used."""
+    with database.project(org_id, project_id) as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM plotarmor.api_keys WHERE org_id = %s AND project_id = %s "
+            "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+            (org_id, project_id),
+        )
+        row = cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+def revoke_key(database: Database, org_id: str, project_id: str, key_id: str) -> bool:
+    """False if the project has no such key that can still be used."""
+    with database.project(org_id, project_id) as cursor:
+        cursor.execute(
+            "UPDATE plotarmor.api_keys SET revoked_at = clock_timestamp() "
+            "WHERE org_id = %s AND project_id = %s AND key_id = %s AND revoked_at IS NULL",
+            (org_id, project_id, key_id),
+        )
+        return cursor.rowcount == 1
