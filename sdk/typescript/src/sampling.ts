@@ -24,11 +24,12 @@ export function isDue(rule: SamplingRule, runId: string): boolean {
 
 export class Sampler {
   readonly #rule: SamplingRule | null;
-  readonly #risky: ReadonlySet<string>;
+  /** The names in `high_risk_tools`. */
+  readonly risky: ReadonlySet<string>;
 
   constructor(sampling: Sampling | undefined) {
     const { high_risk_tools: risky = [], ...rule } = sampling ?? {};
-    this.#risky = new Set(risky);
+    this.risky = new Set(risky);
     this.#rule = sampling ? (rule as SamplingRule) : null;
     if (this.#rule) {
       check("SamplingRule", this.#rule);
@@ -40,7 +41,7 @@ export class Sampler {
   decide(runId: string, called: Iterable<string>): Receipts {
     const rule = this.#rule;
     if (!rule) return { status: "due", reason: "" };
-    const risky = [...called].find((name) => this.#risky.has(name));
+    const risky = [...called].find((name) => this.risky.has(name));
     if (risky !== undefined) return { status: "due", reason: `receipts due: ${risky} is a high risk tool` };
     const name = sha256(canonical({ salt: rule.salt, per_10000: rule.per_10000, minimum: rule.minimum }));
     if (isDue(rule, runId)) return { status: "due", reason: `receipts due by sampling rule ${name}` };

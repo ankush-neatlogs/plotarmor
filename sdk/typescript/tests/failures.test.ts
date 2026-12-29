@@ -305,3 +305,16 @@ test("a call outside a run is recorded as a run of its own", async () => {
     ["run_started", "tool_call", "tool_result", "run_ended"],
   ]);
 });
+
+test("a wrapped tool that read_back uses is no call of the agent", async () => {
+  const sink = new Memory();
+  const armor = make({ events: sink });
+  const list = armor.tool({ ...TOOLS.look_up, name: "list" }, () => []);
+  const send = armor.tool({ ...TOOLS.create_refund, read_back: () => list() }, (_: object) => ({ refund_id: "refund-1" }));
+  await armor.run({ run_id: "run-1" }, async (run) => {
+    send(refund.arguments);
+    await run.readEffects();
+  });
+  const called = sink.events.flatMap(({ run_id, body }) => (run_id === "run-1" && body.kind === "tool_call" ? [body.tool] : []));
+  assert.deepEqual(called, ["create_refund"]);
+});

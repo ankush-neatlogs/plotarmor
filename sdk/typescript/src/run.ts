@@ -22,7 +22,7 @@ export type Usage = Partial<Omit<ModelUsage, "kind" | "usage_id" | "model">> & {
 
 type Place = { readonly run: Run; readonly call_id: string | null; readonly about: About };
 
-const places = new AsyncLocalStorage<Place>();
+const places = new AsyncLocalStorage<Place | undefined>();
 
 /** The run that this code belongs to. Work that goes on after its run has ended belongs to none. */
 export function currentRun(): Run | null {
@@ -121,7 +121,8 @@ export class Run {
   async readEffects(): Promise<EffectsRead> {
     if (this.#parent) return this.#parent.readEffects(); // only the first run is judged, with all its work
     try {
-      const body = await readEffects(this.#work, this.#setup.readTimeoutMs);
+      // Outside of every run: what `read_back` calls is no call of the agent.
+      const body = await places.run(undefined, () => readEffects(this.#work, this.#setup.readTimeoutMs));
       this.#log.record(body);
       const missing = [...this.#work.tools.values()]
         .filter((tool) => tool?.readBack && this.#work.calls.some((call) => call.tool === tool.definition.name))

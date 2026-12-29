@@ -51,6 +51,8 @@ export type RunSettings = {
   readonly read_back?: boolean;
 };
 
+const wrapped = new WeakSet<object>(); // by any Armor
+
 /**
  * Set up once for one version of an agent. Wrong settings throw here and in `tool`, while the program
  * starts. After that nothing that goes wrong in PlotArmor reaches the agent: it is counted in the
@@ -59,7 +61,6 @@ export type RunSettings = {
 export class Armor {
   readonly #setup: Setup;
   readonly #tools = new Map<string, Tool>();
-  readonly #wrapped = new WeakSet<object>();
   readonly #template: RunContext;
   readonly #told = new Set<string>();
 
@@ -91,7 +92,7 @@ export class Armor {
    */
   tool<F extends (...args: never[]) => unknown>(settings: ToolSettings, execute: F): F {
     if (typeof execute !== "function") throw new TypeError("give the function that runs the tool");
-    if (this.#wrapped.has(execute)) throw new TypeError("this function is wrapped already, and would be recorded twice");
+    if (wrapped.has(execute)) throw new TypeError("this function is wrapped already, and would be recorded twice");
     const tool = describe(settings, execute.name);
     const { name } = tool.definition;
     const known = this.#tools.get(name);
@@ -106,7 +107,7 @@ export class Armor {
       return run ? run.call(tool, args, call, () => {}) : armor.#outside(tool, args, call);
     };
     Object.defineProperties(wrapper, { name: { value: execute.name || name }, length: { value: execute.length } });
-    this.#wrapped.add(wrapper);
+    wrapped.add(wrapper);
     return wrapper as unknown as F;
   }
 
@@ -116,6 +117,7 @@ export class Armor {
    */
   async run<T>(settings: RunSettings, agent: (run: Run) => T | PromiseLike<T>): Promise<T> {
     const run = this.#open(settings);
+    this.#tellUnknown();
     const reads = settings.read_back ?? this.#template.plane === "build";
     await run.start(reads);
     try {
@@ -167,6 +169,15 @@ export class Armor {
       throw new Invalid("run_id is the one of the run around it");
     }
     return context;
+  }
+
+  /** With a misspelled name in the rule, a run that has to be checked would be sampled out. */
+  #tellUnknown(): void {
+    for (const name of this.#setup.sampler.risky) {
+      if (this.#tools.has(name) || this.#told.has(`risk ${name}`)) continue;
+      this.#told.add(`risk ${name}`);
+      tell(this.#setup.warn, `receipts.high_risk_tools names ${name}, but armor.tool has not wrapped a tool of that name yet`);
+    }
   }
 
   /** Nobody can say which work the call belongs to, so it is recorded as a run of its own. */

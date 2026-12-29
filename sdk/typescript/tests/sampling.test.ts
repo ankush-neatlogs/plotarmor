@@ -90,6 +90,17 @@ test("Python finds the same runs due, and a missing receipt of one of them is no
   assert.equal(short.report.checks.at(-1)?.status, "not_assessed");
 });
 
+test("a high risk tool that is not there is told once", async () => {
+  const told: string[] = [];
+  const armor = new Armor({
+    agent: { name: "a", version: "1" }, events: { append() {} }, warn: (text) => told.push(text),
+    receipts: { ...never, high_risk_tools: ["create_refnd"] },
+  });
+  for (let i = 0; i < 2; i++) await armor.run({}, () => {});
+  assert.equal(told.length, 1);
+  assert.match(told[0]!, /create_refnd/);
+});
+
 test("a rule that is not valid is refused while the program starts", () => {
   for (const wrong of [{ per_10000: 10_001 }, { per_10000: -1 }, { minimum: 0 }, { salt: "" }, { per_cent: 5 }]) {
     const receipts = { salt: "w", per_10000: 1, minimum: 1, ...wrong };

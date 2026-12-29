@@ -154,7 +154,7 @@ function foundIn(tool: Definition, record: unknown): Found | null {
   const safeKey = tool.key_argument !== null && !tool.redact.includes(tool.key_argument) && typeof key === "string" && key.trim();
   return {
     effect: { id, tool: tool.name, call_id: null, idempotency_key: safeKey ? key : null, fields: (stored.value ?? {}) as Fields },
-    whole: compared.every((name) => has(stored, name)),
+    whole: stored.state === "complete" || stored.state === "redacted" || compared.every((name) => has(stored, name)),
   };
 }
 
