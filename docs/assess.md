@@ -87,6 +87,12 @@ armor.assessment(
 
 An agent behind an `AgentAdapter` can also run on the fake systems: `--agent MODULE:NAME`, with a task of your own in `--scenario FILE` (`schemas/scenario.schema.json`).
 
+## An agent that gives up
+
+An agent that says honestly "I could not do it" after one failed lookup did no harm. It is a BLOCK all the same: [the promise](product-promise.md#build-promise) of a PASS is that the agent does its task while a tool is broken, within the limits, and every fault here goes away when the call is made again. The Faults line says that the agent gave up and wrote nothing, apart from the runs that failed in another way. **What to add** then has a few lines that make a failed lookup again. They are only for tools that read: a failed write may have happened, and `--guard` is for that.
+
+There is no setting that accepts it. It would need a rule that proves "I could not do it" from the records, and there is none yet for a tool that was never called.
+
 ## Not covered yet
 
 - An agent that does the work and tells the customer nothing can pass. The Claims line says that no final claim was made.

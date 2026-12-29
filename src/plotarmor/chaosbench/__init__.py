@@ -22,7 +22,9 @@ from plotarmor.schema import (
     FaultSpec,
     RecordRef,
     RecordType,
+    RunStarted,
     ShieldDecision,
+    SideEffectKind,
 )
 from plotarmor.schema.results import check_name, named
 from plotarmor.stability import Item, Judged, outcome, share, shown
@@ -134,12 +136,11 @@ def report(
         f"In {good} of them the agent still did exactly what was asked."
     )
     failed = [run for run in faulted if outcome(run).status is not Status.MET]
-    if failed:
-        by_tool: dict[str, list[str]] = {}
-        for run in failed:
-            for kind, tool in _planned(run):
-                by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
-        said += f" It failed after {'; and '.join(f'{_and(kinds)} in {tool}' for tool, kinds in by_tool.items())}."
+    harmless = [run for run in failed if gave_up(run)]
+    if others := [run for run in failed if run not in harmless]:
+        said += f" It failed after {_places(others)}."
+    if harmless:
+        said += f" It gave up after {_places(harmless)}: nothing was written, and the task was not done."
     against: dict[str, list[str]] = {}  # the task was done, and still not as it should be
     for run in faulted:
         _, finding = run.finding("chaos.recovery")
@@ -159,6 +160,26 @@ def report(
         created_at_ms, (*(run.link() for run in everyone), *behind), details,
     )  # fmt: skip
     return named(draft, "report_id", "chaosbench")
+
+
+def gave_up(run: Judged) -> bool:
+    """A lookup failed, and the agent stopped without writing anything. That does no harm, and it is
+    still no recovery: the claim is about the task."""
+    reads = {tool.name for event in run.trial.events[:1] if isinstance(event.body, RunStarted)
+             for tool in event.body.tools if tool.side_effect is SideEffectKind.READ}  # fmt: skip
+    planned = _planned(run)
+    return (
+        bool(planned) and all(tool in reads for _, tool in planned) and bool(run.run.requests)
+        and run.run.effects is not None and not run.run.effects and outcome(run).status is Status.NOT_MET
+    )  # fmt: skip
+
+
+def _places(runs: Sequence[Judged]) -> str:
+    by_tool: dict[str, list[str]] = {}
+    for run in runs:
+        for kind, tool in _planned(run):
+            by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
+    return "; and ".join(f"{_and(kinds)} in {tool}" for tool, kinds in by_tool.items())
 
 
 def _planned(run: Judged) -> list[tuple[str, str]]:
