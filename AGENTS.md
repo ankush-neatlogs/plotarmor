@@ -63,7 +63,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 | GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
 | DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides. It never reviews |
 
-No other model is used. Fable and Opus are one family, so neither reviews the other. Reviews go to Astra or Sol through `gateway/`, one reviewer at a time while a benchmark run uses the same gateway, and none while a run of Astra goes on. If the gateway is slow, the review waits. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
+No other model is used. Reviews go to Astra or Sol through `gateway/`, one reviewer at a time while a benchmark run uses the same gateway, and none while a run of Astra goes on. If the gateway is slow, the review waits. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
 
 **OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5`, `qwen/qwen3.8-flash`. A Claude login is never used in place of an API key. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
 
@@ -71,7 +71,7 @@ Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repo
 
 ## Review
 
-- A pack is reviewed once, at an exact commit, by a different model family from its author. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
+- A pack is reviewed once, at an exact commit, by a fresh session that did not write it. Until the user says otherwise (29 December 2026), the reviewer may be the same model or family as the author; the card then says so. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
 - A wrong verdict, evidence that points at the wrong record, a lost or repeated side effect, a leak between tenants, or something that does not work as documented blocks the merge. Everything else becomes a card.
 - Disagreements are settled by reproducing the problem.
 
