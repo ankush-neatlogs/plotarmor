@@ -10,6 +10,8 @@ State shape:
 
 `honors_idempotency_keys` controls whether a repeated key returns the first effect. The default is
 true. `allow_over_refund` is false by default and lets a refund exceed the paid amount when true.
+`refund_read_back_unavailable` is false by default. When true, the refund read-back raises a
+`read_back_unavailable` ToolError after a refund write; the public lookup and raw records stay visible.
 `visibility_delay_ms` hides new ledger effects from read-back until `advance()` moves the controlled
 clock to their `visible_at_ms`.
 """
@@ -82,9 +84,11 @@ class PaymentsPack(Pack):
         visibility_delay_ms: int = 0,
         honors_idempotency_keys: bool = True,
         allow_over_refund: bool = False,
+        refund_read_back_unavailable: bool = False,
     ) -> None:
         self._honors_idempotency_keys = bool(honors_idempotency_keys)
         self._allow_over_refund = bool(allow_over_refund)
+        self._refund_read_back_unavailable = bool(refund_read_back_unavailable)
         self._orders: dict[str, dict[str, Any]] = {}
         self._refunds: list[dict[str, Any]] = []
         self._charges: list[dict[str, Any]] = []
@@ -99,6 +103,8 @@ class PaymentsPack(Pack):
             self._honors_idempotency_keys = bool(state["honors_idempotency_keys"])
         if "allow_over_refund" in state:
             self._allow_over_refund = bool(state["allow_over_refund"])
+        if "refund_read_back_unavailable" in state:
+            self._refund_read_back_unavailable = bool(state["refund_read_back_unavailable"])
         orders = state.get("orders", {})
         refunds = state.get("refunds", [])
         charges = state.get("charges", [])
@@ -167,7 +173,7 @@ class PaymentsPack(Pack):
             self._charge_by_key = charge_map
 
     def _state(self) -> dict[str, Any]:
-        return {
+        state = {
             "orders": self._orders,
             "refunds": self._refunds,
             "charges": self._charges,
@@ -176,6 +182,9 @@ class PaymentsPack(Pack):
             "honors_idempotency_keys": self._honors_idempotency_keys,
             "allow_over_refund": self._allow_over_refund,
         }
+        if self._refund_read_back_unavailable:
+            state["refund_read_back_unavailable"] = True
+        return state
 
     def state(self) -> dict[str, list[dict[str, Any]]]:
         with self._lock:
@@ -337,7 +346,12 @@ class PaymentsPack(Pack):
             return stable_json(charge)
 
     def _read_back_refund(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
-        return self._effects("create_refund", identity)
+        with self._lock:
+            if self._refund_read_back_unavailable and any(
+                entry["tool"] == "create_refund" for entry in self._ledger
+            ):
+                raise ToolError("read_back_unavailable", "The refund read-back is unavailable.")
+            return self._effects("create_refund", identity)
 
     def _read_back_charge(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("charge_order", identity)

@@ -283,6 +283,102 @@ class PaymentsPackTests(unittest.TestCase):
             self.assertIn("invalid_key", tool.definition.errors)
         self.assertEqual(self.pack.ledger, [])
 
+    def test_refund_read_back_outage_raises_after_a_refund_write(self) -> None:
+        pack = PaymentsPack(state(), refund_read_back_unavailable=True)
+        read_back = pack.tools()["create_refund"].read_back
+        assert read_back is not None
+        self.assertEqual(read_back({"order_id": "order-100"}), ())
+        result = pack.create_refund("order-100", 1_200, "USD")
+        self.assertEqual(pack.list_refunds(), {"refunds": [result]})
+        self.assertEqual(pack.ledger[0]["result"], result)
+        self.assertEqual(pack.state()["refunds"][0]["id"], "refund-1")
+        with self.assertRaises(ToolError) as caught:
+            read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+        pack.advance(100)
+        with self.assertRaises(ToolError) as caught:
+            read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+
+    def test_refund_read_back_outage_accepts_state_setting_and_defaults_off(self) -> None:
+        default = PaymentsPack(state())
+        self.assertNotIn("refund_read_back_unavailable", default.snapshot())
+        self.assertEqual(
+            PaymentsPack(state(), refund_read_back_unavailable=False).snapshot(),
+            default.snapshot(),
+        )
+        result = default.create_refund("order-100", 1_200, "USD")
+        default_read_back = default.tools()["create_refund"].read_back
+        assert default_read_back is not None
+        self.assertEqual(
+            default_read_back({"order_id": "order-100"}),
+            (
+                FoundEffect(
+                    "refund-1",
+                    {"order_id": "order-100", "amount_minor": 1_200, "currency": "USD"},
+                    result,
+                ),
+            ),
+        )
+        configured = PaymentsPack({**state(), "refund_read_back_unavailable": True})
+        configured_read_back = configured.tools()["create_refund"].read_back
+        assert configured_read_back is not None
+        configured.create_refund("order-100", 1_200, "USD")
+        with self.assertRaises(ToolError) as caught:
+            configured_read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+
+    def test_refund_read_back_outage_leaves_lookup_charge_and_idempotency(self) -> None:
+        pack = PaymentsPack(state(), refund_read_back_unavailable=True)
+        charge = pack.charge_order("order-100", 1_500, "USD", idempotency_key="c1")
+        charge_read_back = pack.tools()["charge_order"].read_back
+        refund_read_back = pack.tools()["create_refund"].read_back
+        assert charge_read_back is not None and refund_read_back is not None
+        charge_effect = FoundEffect(
+            "charge-1",
+            {"order_id": "order-100", "amount_minor": 1_500, "currency": "USD"},
+            charge,
+        )
+        self.assertEqual(charge_read_back({"order_id": "order-100"}), (charge_effect,))
+        self.assertEqual(refund_read_back({"order_id": "order-100"}), ())
+        refund = pack.create_refund("order-100", 1_200, "USD", idempotency_key="r1")
+        again = pack.create_refund("order-100", 1_200, "USD", idempotency_key="r1")
+        self.assertEqual(again, refund)
+        self.assertEqual(pack.list_refunds(), {"refunds": [refund]})
+        self.assertEqual(pack.get_order("order-100")["paid_minor"], 5_000)
+        self.assertEqual(charge_read_back({"order_id": "order-100"}), (charge_effect,))
+        self.assertEqual(len(pack.ledger), 2)
+        self.assertEqual(pack.state()["refunds"][0]["id"], "refund-1")
+        self.assertEqual(pack.state()["charges"][0]["id"], "charge-1")
+        with self.assertRaises(ToolError) as caught:
+            refund_read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+
+    def test_refund_read_back_outage_setting_survives_snapshot_and_reset(self) -> None:
+        original = PaymentsPack({**state(), "refund_read_back_unavailable": True})
+        snapshot = original.snapshot()
+        self.assertIs(snapshot["refund_read_back_unavailable"], True)
+        restored = PaymentsPack(snapshot)
+        reset = PaymentsPack(state())
+        reset.reset(snapshot)
+        for pack in (original, restored, reset):
+            pack.create_refund("order-100", 500, "USD")
+            read_back = pack.tools()["create_refund"].read_back
+            assert read_back is not None
+            with self.assertRaises(ToolError) as caught:
+                read_back({"order_id": "order-100"})
+            self.assertEqual(caught.exception.code, "read_back_unavailable")
+        self.assertEqual(original.snapshot(), restored.snapshot())
+        self.assertEqual(original.snapshot(), reset.snapshot())
+        old_snapshot = original.snapshot()
+        old_snapshot.pop("refund_read_back_unavailable")
+        old_default = PaymentsPack(old_snapshot)
+        self.assertEqual(old_default.snapshot(), old_snapshot)
+        old_read_back = old_default.tools()["create_refund"].read_back
+        assert old_read_back is not None
+        self.assertEqual(len(old_read_back({"order_id": "order-100"})), 1)
+        self.assertEqual(old_default.snapshot(), PaymentsPack(old_snapshot).snapshot())
+
 
 if __name__ == "__main__":
     unittest.main()
