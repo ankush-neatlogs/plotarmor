@@ -60,7 +60,7 @@ The direction never changes after the command starts. A result that shows no cha
 
 ## Example
 
-The base agent makes one refund without a key. The head agent retries after the answer is lost. The fault is `timeout_after_effect`.
+The base agent sends one idempotency key and gives up after the answer is lost. The head agent adds a retry with a new key. The fault is `timeout_after_effect`.
 
 ```text
 Scenario: The answer of create_refund is lost after the refund was made

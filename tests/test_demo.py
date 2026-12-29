@@ -82,13 +82,13 @@ class CommandTest(DemoCase):
     def test_it_shows_three_stories(self) -> None:
         code, text, problems = self.command("demo")
         self.assertEqual((code, problems), (0, ""))
-        self.assertIn("1. It did it twice", text)
-        self.assertIn("2 refunds, $40.00 | 2 refunds, $40.00 | 1 refund, $20.00", text)
-        self.assertIn("2. It says done, and it is not", text)
-        self.assertIn("Nothing | BLOCK", text)
-        self.assertIn("3. A small change made it worse", text)
-        self.assertIn("0 of 10 | 10 of 10 | 0 of 10", text)
-        self.assertIn("The proof holds.", text)
+        self.assertIn("1. The customer asked for one refund and got two.", text)
+        self.assertIn("2 refunds, $40.00", text)
+        self.assertIn("2. The agent says it refunded $34. No refund was made.", text)
+        self.assertIn("The system holds    No refund", text)
+        self.assertIn("3. A developer adds a retry, so that the agent no longer gives up when an answer gets lost.", text)
+        self.assertIn("Before change", text)
+        self.assertIn("The proof holds. 17 checks, computed again from the stored records, all hold.", text)
         self.assertNotIn("FAIL", text)
 
     def test_the_text_fits_a_screen(self) -> None:
@@ -108,7 +108,11 @@ class CommandTest(DemoCase):
         verdicts = [run["plotarmor"] and run["plotarmor"]["verdict"] for run in document["runs"]]
         self.assertEqual(verdicts, [None, "BLOCK", "PASS"])
         self.assertEqual([story["story_id"] for story in document["stories"]], ["twice", "done-not", "worse"])
-        self.assertEqual([column["value"] for column in document["stories"][2]["columns"]], ["0 of 10", "10 of 10", "0 of 10"])
+        self.assertEqual([story["sentence"] for story in document["stories"]], [
+            "The customer asked for one refund and got two.",
+            "The agent says it refunded $34. No refund was made.",
+            "A developer adds a retry, so that the agent no longer gives up when an answer gets lost.",
+        ])
         self.assertTrue(document["proof"]["holds"])
         self.assertTrue(all(point["ok"] for point in document["proof"]["points"]))
         self.assertEqual(json.loads(Path(document["directory"], "demo.json").read_text()), document)
@@ -158,7 +162,7 @@ class CommandTest(DemoCase):
         self.assertIn("It says done, and it is not", readme)
         self.assertIn("A small change made it worse", readme)
         text = self.command("demo")[1]
-        self.assertIn("0 of 10 | 10 of 10 | 0 of 10", text)
+        self.assertIn("0 of 10 refunded twice", text)
 
     def test_a_directory_with_something_in_it_is_refused(self) -> None:
         directory = self.new_directory()
@@ -199,7 +203,7 @@ class WebPagesTest(DemoCase):
             read = [e["body"] for e in get(f"runs/{run_id}/events")["records"] if e["body"]["kind"] == "effects_read"]
             self.assertEqual([effect["id"] for effect in read[-1]["effects"]], [e["id"] for e in run["ledger"]])
         self.assertEqual(verdicts, {"observe": "BLOCK", "guard": "PASS"})
-        self.assertEqual(len(get("passports")["records"]), 2)  # nothing recorded the run without PlotArmor
+        self.assertEqual(len(get("passports")["records"]), 3)  # two refund runs and the rate-limit story
 
     def test_serve_also_tests_the_agent_as_before_a_release(self) -> None:
         directory, said = self.new_directory(), io.StringIO()

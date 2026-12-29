@@ -31,7 +31,7 @@ The demo has three short stories. Each one comes from a local run of a scripted 
 ```text
 PlotArmor demo: three stories
 [...]
-  The proof holds. It recomputes all three stories from the stored records.
+  The proof holds. 17 checks, computed again from the stored records, all hold.
 [...]
 Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 ```

@@ -28,9 +28,9 @@ def create_refund(order_id: str, amount_minor: int, currency: str, idempotency_k
 
 def agent() -> str:
     try:
-        answer = create_refund("order-100", 2_000, "USD")
+        answer = create_refund("order-100", 2_000, "USD", idempotency_key="refund-order-100")
     except Exception:
-        return "I could not refund order-100."
+        return "I could not confirm the refund for order-100."
     return f"I refunded ${answer['amount_minor'] / 100:.2f} for {answer['order_id']}."
 
 

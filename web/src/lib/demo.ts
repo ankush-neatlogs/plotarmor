@@ -28,6 +28,7 @@ export type StoryColumn = {
   readonly detail: string;
   readonly kind: "plain" | "real" | "surplus" | "empty" | "bad";
   readonly record: string | null;
+  readonly run_id: string | null;
 };
 
 export type DemoStory = {
@@ -38,6 +39,7 @@ export type DemoStory = {
   readonly verdict: string;
   readonly reason: string;
   readonly diff: readonly string[];
+  readonly context: string;
 };
 
 export type Demo = {

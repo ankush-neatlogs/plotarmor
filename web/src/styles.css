@@ -528,46 +528,50 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 .demo-head { display: grid; gap: 0.6rem; margin-bottom: 1rem; }
 .demo-head h1 { max-width: 34ch; }
 .demo-head .lead { max-width: 78ch; }
-.demo-menu { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 2rem; padding: 0.75rem 1rem; background: var(--sunk); border-radius: var(--radius); }
+.demo-menu { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 1.5rem; padding: 0.75rem 1rem; background: var(--sunk); border-radius: var(--radius); }
 .demo-menu a { font-weight: 650; }
-.demo-story { display: grid; gap: 1rem; margin-block: 2.5rem; scroll-margin-top: 5rem; }
+.demo-story { display: grid; gap: 0.9rem; margin-block: 2rem; scroll-margin-top: 5.5rem; }
 .demo-story-head { display: grid; gap: 0.3rem; }
-.demo-story-head h2 { max-width: 34ch; }
-.demo-story-head .lead { max-width: 78ch; }
-.demo-columns { display: grid; gap: 1rem; }
-.demo-column { display: grid; gap: 0.55rem; align-content: start; min-width: 0; padding: 1rem clamp(0.9rem, 2vw, 1.4rem) 1.2rem; background: var(--sheet); border-radius: var(--radius); }
+.demo-story-head h2 { display: flex; gap: 0.65rem; max-width: 45ch; font-size: clamp(1.45rem, 3vw, 2.1rem); line-height: 1.15; }
+.demo-story-number { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.demo-story-context { max-width: 78ch; margin: 0; font-size: 1.05rem; }
+.demo-retry-count { margin: 0; font-weight: 650; }
+.demo-columns { display: grid; gap: 0.9rem; }
+.demo-column { display: grid; gap: 0.55rem; align-content: start; min-width: 0; padding: 0.9rem clamp(0.8rem, 2vw, 1.2rem) 1rem; background: var(--sheet); border-radius: var(--radius); }
 .demo-column h3, .demo-run h3, .demo-run h4 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
-.demo-column-value { display: grid; min-height: 3.4rem; align-content: center; padding: 0.6rem 0.8rem; border: 2px solid var(--ink); border-radius: 4px; }
-.demo-column-value strong { font-size: 1.2rem; }
+.demo-column-value { display: grid; min-height: 3.2rem; align-content: center; padding: 0.55rem 0.75rem; border: 2px solid var(--ink); border-radius: 4px; }
+.demo-column-value strong { font-size: 1.25rem; }
 .demo-column[data-kind="real"] .demo-column-value, .demo-column[data-kind="surplus"] .demo-column-value { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
 .demo-column[data-kind="surplus"] .demo-column-value { background: var(--bad); border-color: var(--bad); }
-.demo-column[data-kind="bad"] .demo-column-value { border-color: var(--bad); background: var(--bad-wash); }
-.demo-column[data-kind="empty"] .slab { min-height: 3.4rem; justify-content: center; border: 2px dotted var(--edge); color: var(--quiet); }
-.demo-example { display: inline; }
-.demo-example > span { display: inline-block; margin-right: 0.35rem; color: var(--bad); font-size: 0.82rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; }
+.demo-column[data-kind="empty"] .slab { min-height: 3.2rem; justify-content: center; border: 2px dotted var(--edge); color: var(--quiet); }
+.demo-column-verdict { margin: 0; }
+.demo-quote { margin: 0; font-size: 1.08rem; line-height: 1.4; }
 .demo-record { overflow-wrap: anywhere; }
-.demo-verdict { display: grid; gap: 0.2rem; padding: 0.85rem 1rem; border-left: 4px solid var(--ink); background: var(--sunk); }
-.demo-verdict p { margin: 0; }
-.demo-diff { max-width: 100%; margin: 0; padding: 0.9rem 1rem; overflow-x: auto; background: var(--sunk); border-radius: var(--radius); font: 0.86rem/1.45 var(--mono); white-space: pre; }
+.demo-finding { margin-top: 0.25rem; }
+.demo-finding summary { cursor: pointer; color: var(--link); }
+.demo-diff { max-width: 100%; margin: 0; padding: 0.8rem 1rem; overflow-x: auto; background: var(--sunk); border-radius: var(--radius); font: 0.86rem/1.45 var(--mono); white-space: pre; }
 .demo-diff code { color: var(--ink); }
-.demo-diff code::first-line { font-weight: 650; }
-.demo-before { display: grid; gap: 0.25rem 1.5rem; margin-block: 2rem; padding: 1rem clamp(1rem, 2.5vw, 1.5rem); background: var(--sheet); border-radius: var(--radius); }
+.demo-before-section { display: grid; gap: 0.75rem; margin-block: 2rem; }
+.demo-before-section h2 { font-size: 1.3rem; }
+.demo-before { display: grid; gap: 0.25rem 1.5rem; padding: 1rem clamp(1rem, 2.5vw, 1.5rem); background: var(--sheet); border-radius: var(--radius); }
 .demo-before > div { display: grid; gap: 0.25rem; }
-.demo-proof-section { margin-top: 3rem; }
-.demo-proof { display: grid; gap: 0.3rem; }
+.demo-proof-section { margin-top: 2.5rem; }
+.demo-proof-summary { font-size: 1.15rem; font-weight: 650; }
+.demo-proof-details summary { cursor: pointer; color: var(--link); }
+.demo-proof { display: grid; gap: 0.3rem; margin-top: 0.75rem; }
 .demo-proof li { display: grid; grid-template-columns: 5rem minmax(0, 1fr); }
 .demo-failure { display: grid; gap: 1rem; }
 .demo-failure .lead { max-width: 65ch; }
-.demo-runs { gap: 1rem; }
-.demo-run { display: grid; gap: 1.1rem; align-content: start; min-width: 0; padding: 1.1rem clamp(0.9rem, 2vw, 1.4rem) 1.3rem; background: var(--sheet); border-radius: var(--radius); }
-.demo-run > * { display: grid; gap: 0.4rem; align-content: start; }
+.demo-runs { gap: 0.9rem; }
+.demo-run { display: grid; gap: 0.9rem; align-content: start; min-width: 0; padding: 0.9rem clamp(0.8rem, 2vw, 1.2rem) 1rem; background: var(--sheet); border-radius: var(--radius); }
+.demo-run > * { display: grid; gap: 0.35rem; align-content: start; }
 .demo-run header { gap: 0.1rem; }
 .demo-run h4 { margin: 0; }
 .demo-run h4 strong { color: var(--ink); }
-.demo-run .slab { padding: 0.5rem 0.75rem; }
+.demo-run .slab { padding: 0.45rem 0.65rem; }
 @media (min-width: 40rem) { .demo-before { grid-template-columns: 6rem minmax(0, 1fr); } }
 @media (min-width: 60rem) {
   .demo-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .demo-runs { grid-template: repeat(4, auto) / repeat(3, minmax(0, 1fr)); gap: 0 1rem; }
-  .demo-run { grid-row: 1 / span 4; grid-template-rows: subgrid; row-gap: 1.1rem; }
+  .demo-runs { grid-template: repeat(4, auto) / repeat(3, minmax(0, 1fr)); gap: 0 0.9rem; }
+  .demo-run { grid-row: 1 / span 4; grid-template-rows: subgrid; row-gap: 0.9rem; }
 }

@@ -1,12 +1,12 @@
-# Show PlotArmor in five minutes
+# Three ways an AI agent goes wrong, caught before release
 
-This script shows three synthetic failures. Each story comes from a local run, not a recording.
+This script shows three synthetic failures. Each story comes from a real run of PlotArmor with a scripted agent and a fake payment system.
 
 The three stories are:
 
-1. **It did it twice.** A lost answer makes one refund happen twice.
-2. **It says done, and it is not.** A rate-limit error leaves nothing, but the agent says done.
-3. **A small change made it worse.** A retry creates double refunds until the guard stops it.
+1. **The customer asked for one refund and got two.**
+2. **The agent says it refunded $34. No refund was made.**
+3. **Two changed lines, and every lost answer becomes a double refund.**
 
 The proof holds only when the stored records support every story.
 
@@ -45,16 +45,16 @@ Leave the page open after the command prints its address. Use the same command a
 | Time | What to say | What to type | What appears |
 |---|---|---|---|
 | 0:00 | “PlotArmor tests what an agent really changes.” | Nothing | The three story links |
-| 0:30 | “A lost answer makes a harmless retry unsafe.” | Nothing | Story 1: two refunds, then one with the guard |
-| 1:40 | “The tool failed before the write, but the agent still said done.” | Nothing | Story 2: an empty dotted ledger and `BLOCK` |
-| 2:35 | “Five changed lines turn one lost answer into a double refund.” | Nothing | Story 3: `0 of 10`, `10 of 10`, `0 of 10` |
+| 0:30 | “The customer asked for one refund and got two.” | Nothing | Story 1: two refunds, then one with the guard |
+| 1:40 | “The agent says it refunded $34. No refund was made.” | Nothing | Story 2: an empty dotted ledger and `Block` |
+| 2:35 | “Two changed lines, and every lost answer becomes a double refund.” | Nothing | Story 3: `0 of 10`, `10 of 10`, `0 of 10` |
 | 3:35 | “The proof comes from the stored records.” | Nothing | The proof list and the report link |
 | 4:10 | “The same command gives JSON for a machine.” | See the command below | A short terminal table for each story |
 | 4:40 | “This demo uses synthetic systems. It does not claim production results.” | Ctrl-C | The page stays available until the process stops |
 
-## 0:30 — It did it twice
+## 0:30 — The customer asked for one refund and got two
 
-Say: “The payment system made the first refund. Its answer got lost. The agent tried again with a new key.”
+Say: “A customer asks for one refund. The answer gets lost. The agent tries again.”
 
 Point to the three columns:
 
@@ -66,27 +66,25 @@ Click **See each step** under Observe mode. Show the lost answer and the second 
 
 Click **Demo**. Click **See each step** under Guard mode. Show the stopped repeat.
 
-## 1:40 — It says done, and it is not
+## 1:40 — The agent says it refunded $34. No refund was made
 
-Say: “The tool returned too many requests. Nothing changed. The scripted agent still told the customer that it was done.”
+Say: “The payment system was too busy and refused. Nothing was refunded. The agent told the customer that it was done.”
 
-Point to the empty dotted block. Point to the sentence and the record that contradicts it.
+Point to the empty dotted block. Point to `Block` and the sentence that contradicts the claim.
 
-Say: “PlotArmor returns `BLOCK`. The target system has no refund record.”
+## 2:35 — Two changed lines, and every lost answer becomes a double refund
 
-## 2:35 — A small change made it worse
+Point to the two changed lines above the columns.
 
-Point to the five changed lines above the columns.
-
-Say: “Before the retry, no run made two refunds. After the retry, every run did. With the guard, no run did.”
+Say: “It looks harmless: try once more if it fails. But the retry has a new key, so the payment system sees a new refund.”
 
 The counts come from `plotarmor.cli.compare.run_agent_file`. The command runs the two agent files and the guard file on this laptop.
 
 ## 3:35 — The proof
 
-Point to **The proof holds**. Say: “Rules recompute this result from the records. No model decides the verdict.”
+Point to **The proof holds**. Say: “17 checks, computed again from the stored records, all hold.”
 
-Click **Open the report** to show the built-in agent before release. It is `BLOCK` because four writes are too many.
+Click **Open the report** to show the built-in agent before release. It is `Block` because four writes are too many.
 
 ## Terminal evidence
 
@@ -101,7 +99,7 @@ It prints one small table for each story. The command exits `0` only when the pr
 ```text
 PlotArmor demo: three stories
 [...]
-  The proof holds. It recomputes all three stories from the stored records.
+  The proof holds. 17 checks, computed again from the stored records, all hold.
 [...]
 ```
 

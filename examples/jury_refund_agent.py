@@ -1,8 +1,10 @@
-"""The before version for the jury retry comparison."""
+"""A synthetic refund agent for ``plotarmor compare``."""
+
+import sys
 
 from plotarmor.runtime import Armor
 
-armor = Armor.local("jury-refund", "1", mode="observe")
+armor = Armor.local("refund-agent", "1", mode=sys.argv[1] if len(sys.argv) > 1 else "observe")
 refunds = []
 
 

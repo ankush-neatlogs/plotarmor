@@ -13,6 +13,7 @@ Each model has 240 paired runs and 30 tasks. The intervals use the current store
 | DeepSeek V4.1 Flash 1214 | 24 of 240 (10.0%) → 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] | 143 of 240 (59.6%) → 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] | 30 → 15 |
 | Claude Haiku 5.5 | 36 of 240 (15.0%) → 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] | 120 of 240 (50.0%) → 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] | 51 → 22 |
 | Qwen3.8 Flash | 52 of 240 (21.7%) → 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] | 154 of 240 (64.2%) → 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] | 63 → 23 |
+| GPT-6.3 Astra | 39 of 240 (16.2%) → 18 of 240 (7.5%) | −8.8 points [−15.7, −3.2] | 131 of 240 (54.6%) → 124 of 240 (51.7%) | −2.9 points [−7.8, +2.9] | 44 → 26 |
 
 ## Evidence labels
 
