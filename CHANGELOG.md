@@ -79,6 +79,8 @@ This release comes from the repository checkout. The Python package is not on Py
 
 This is the first release. No earlier release exists, so there is no upgrade path. The service migrations run at `docker compose up` and have a way back with `python -m plotarmor.service migrate --to N`. The way back deletes the data of the later migrations. [Runbook](docs/runbook.md#upgrade-and-go-back)
 
+- `assess`, `Armor`, `drift` and `show` use one default project now, `default`. Directories and event files made with `trials` stay readable.
+
 - The adapters for LangGraph, OpenAI Agents and Anthropic record the tool under the name that the framework gives it. If that name differed from your function's name, certify the agent again: drift reports the tool as changed.
 
 ### Checks
