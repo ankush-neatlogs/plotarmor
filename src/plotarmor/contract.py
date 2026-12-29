@@ -550,6 +550,25 @@ def _worded_outcome_is_open(
     return False
 
 
+def undone(run: Run) -> tuple[Request, ...]:
+    """The requests to change something that have fewer records than they ask for."""
+    worded = run.policy.worded_by_agent or {}
+    writers = {tool.name for tool in run.tools if tool.side_effect is not SideEffect.READ}
+
+    def fits(request: Request, effect: Effect) -> bool:
+        return effect.tool == request.tool and all(
+            canonical_json(effect.fields.get(name)) == canonical_json(value)
+            for name, value in request.fields.items()
+            if name not in worded.get(request.tool, ())
+        )
+
+    return tuple(
+        request
+        for request in run.requests or ()
+        if request.tool in writers and sum(fits(request, effect) for effect in run.effects or ()) < request.count
+    )
+
+
 def only_undone(run: Run, findings: Sequence[Finding], actions: Sequence[Action]) -> bool:
     """Something was asked for and not done, and nothing else is wrong or unknown about the actions."""
     if run.requests is None or not run.requests or run.effects is None:
@@ -584,18 +603,7 @@ def _open_job_is_optional(
         return False
     if run.unclassified_text or any(receipt.label is Label.CONTRADICTED for receipt in receipts):
         return False
-    from plotarmor._actions import match
-    from plotarmor._common import Facts
-
-    matching = match(Facts(run))
-    tools = {tool.name: tool for tool in run.tools}
-    open_requests = [
-        request
-        for request in run.requests or ()
-        if (tool := tools.get(request.tool)) is not None
-        and tool.side_effect is SideEffect.WRITE
-        and len(matching.supported.get(request.id, ())) < request.count
-    ]
+    open_requests = undone(run)
     if not open_requests:
         return False
     claims_by_id = {claim.id: claim for claim in run.claims or ()}

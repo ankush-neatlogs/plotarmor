@@ -64,17 +64,12 @@ class DecisionRequest:
     question_set: str = DECISION_SET_EVENING_2
 
     def to_dict(self) -> dict[str, Any]:
-        question_data = {question.id: question.to_dict() for question in self.questions}
-        set_data = {"name": self.question_set, "questions": question_data}
-        return {
-            "model": self.model,
-            "input": self.text,
-            "question_set": {"name": self.question_set, "sha256": sha256_of(set_data)},
-            "questions": question_data,
-        }
+        """Exactly what is sent. The service refuses a field that it does not know."""
+        questions = {question.id: question.to_dict() for question in self.questions}
+        return {"model": self.model, "input": self.text, "questions": questions}
 
     def digest(self) -> str:
-        return sha256_of(self.to_dict())
+        return sha256_of({**self.to_dict(), "question_set": self.question_set})
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,8 +195,9 @@ class GeminiDecision:
             opener = urllib.request.build_opener(_NoRedirect())
             with opener.open(request_data, timeout=max(0.1, self.timeout_ms / 1000)) as response:
                 raw = response.read(self.max_input_bytes)
-        except urllib.error.HTTPError:
-            raise DecisionFailed("model", "The decision service returned an HTTP error.") from None
+        except urllib.error.HTTPError as error:  # its text may hold what was sent, so only the number is told
+            busy = error.code == 429 or error.code >= 500
+            raise DecisionFailed("busy" if busy else "refused", f"The decision service answered HTTP {error.code}.") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise DecisionFailed("timeout", "The decision service did not answer in time.") from None
         try:

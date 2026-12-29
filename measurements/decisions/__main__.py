@@ -140,7 +140,7 @@ def _patient(client: DecisionClient, request: DecisionRequest) -> DecisionRespon
         try:
             return client.decide(request)
         except DecisionFailed as error:
-            if pause is None or error.code not in ("model", "timeout"):
+            if pause is None or error.code not in ("busy", "timeout"):
                 raise
             time.sleep(pause)
     raise AssertionError("not reached")
@@ -163,7 +163,7 @@ class Rehearsed:
     def decide(self, request: DecisionRequest) -> DecisionResponse:
         self.calls += 1
         if self.calls % 50 == 7:
-            raise DecisionFailed("model", "The decision service returned an HTTP error.")
+            raise DecisionFailed("busy", "The decision service answered HTTP 429.")
         found: dict[str, Any] = {}
         for question in request.questions:
             if question.kind == "choice":

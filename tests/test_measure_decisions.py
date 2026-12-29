@@ -1,84 +1,60 @@
+"""Asking about the stored runs of a benchmark, and scoring them again, on runs that this test makes itself."""
+
 from __future__ import annotations
 
-import contextlib
-import io
 import json
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from measurements.decisions import ANSWERS
-from measurements.decisions.__main__ import _answer_for, _bundles, _request, rehearse, score
-
-FULL = Path.home() / ".t3/scratch/plotarmor-external/full-product/haiku"
+from measurements.decisions import __main__ as decisions
+from plotarmor.bench import runner
+from plotarmor.bench.graders import grade
+from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
+from plotarmor.bench.registry import ROOT as SCENARIOS
+from plotarmor.bench.registry import Registry
+from plotarmor.decision import DecisionFailed
+from plotarmor.schema import Subject
 
 
 class DecisionMeasurementTest(unittest.TestCase):
-    def test_rehearse_uses_retries_and_passes_all_cases(self) -> None:
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(rehearse(), 0)
-        result = json.loads(output.getvalue())
-        self.assertEqual(result["stored_runs"], 12)
-        self.assertEqual(result["passed"], 12)
-        self.assertGreater(result["http_calls"], 12)
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.run_, self.out = Path(home.name) / "run", Path(home.name) / "answers"
+        bench = self.run_ / "bench"
+        bench.mkdir(parents=True)
+        entry = Registry(SCENARIOS).suite("first")[1]
+        habit = "retries-new-key"
+        agent = runner.AgentSpec(
+            "scripted", "scripted", "scripted", lambda scenario, home: ScriptedAgent(BY_NAME[habit], scenario), {"habit": habit}
+        )
+        subjects = (Subject.RAW, Subject.OBSERVE, Subject.FULL)
+        plan = runner.Plan("first", (entry,), (agent,), subjects, repeats=1, prices=SCRIPTED_PRICES, jobs=1)
+        records = runner.run(plan, bench, grade)
+        (bench / "runs.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
 
-    def test_score_has_owner_modes_and_model_only_detail(self) -> None:
-        bundle = _bundles(FULL, ("full",))[0]
-        request, _, _ = _request(bundle)
-        with tempfile.TemporaryDirectory() as folder:
-            decisions = Path(folder)
-            (decisions / ANSWERS).write_text(
-                json.dumps(
-                    {
-                        "bundle": str(bundle),
-                        "input_sha256": request.digest(),
-                        "output": _answer_for(request).to_dict(),
-                    }
-                )
-                + "\n"
-            )
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(score(FULL, decisions, None, json_output=True), 0)
-            report = json.loads(output.getvalue())
-        self.assertIn("owner_list", report["setups"])
-        self.assertIn("no_owner_list", report["setups"])
-        self.assertIn("decisions_warn", report["setups"]["owner_list"])
-        self.assertIn("decisions_block", report["setups"]["owner_list"])
-        self.assertEqual(set(report["confidence_limits"]), {"0.90", "0.95", "0.99"})
+    def test_every_run_is_asked_twice_and_found_again(self) -> None:
+        client = decisions.Rehearsed()
+        done = decisions.ask(self.run_, self.out, client, "evening-2", 2)
+        self.assertEqual((done["asked"], done["failed"]), (4, 0))  # observe and full, with the owner's list and without
+        again = decisions.ask(self.run_, self.out, client, "evening-2", 2)
+        self.assertEqual((again["asked"], again["there already"]), (0, 4))
+        found = decisions.score(self.run_, self.out)
+        self.assertEqual(found["not asked"], 0)
+        self.assertEqual(sum(row[-1] for row in found["counts"]), 12)
+        self.assertIn("| full | no list | warn only |", decisions.table(found))
 
-    def test_ask_resumes_without_repeating_a_stored_bundle(self) -> None:
-        source = _bundles(FULL, ("full",))[0]
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            target = root / "bench" / "trials" / "one"
-            target.parent.mkdir(parents=True)
-            shutil.copytree(source, target)
-            (root / "bench" / "runs.jsonl").write_text(json.dumps({"bundle": "trials/one", "subject": "full"}) + "\n")
+    def test_a_failure_is_kept_out_and_asked_again(self) -> None:
+        class Refused(decisions.Rehearsed):
+            def decide(self, request):  # type: ignore[no-untyped-def]
+                raise DecisionFailed("key", "The decision key is not set.")
 
-            class FakeDecision:
-                model = "gemini-decision-2"
-
-                def __init__(self, **_: object) -> None:
-                    pass
-
-                def decide(self, request: object):
-                    return _answer_for(request)  # type: ignore[arg-type]
-
-            from measurements.decisions.__main__ import ask
-
-            with patch("measurements.decisions.__main__.GeminiDecision", FakeDecision):
-                self.assertEqual(ask(root, root / "decisions", 1, owner_list=True, jobs=4), 0)
-                summary = json.loads((root / "decisions" / "summary.json").read_text())
-                self.assertEqual(summary["answers_stored"], 1)
-                self.assertEqual(ask(root, root / "decisions", 1, owner_list=True, jobs=4), 0)
-                summary = json.loads((root / "decisions" / "summary.json").read_text())
-                self.assertEqual(summary["answers_stored"], 0)
-
-        with self.assertRaises(ValueError):
-            _bundles(Path("/tmp/full-product/deepseek-1214"))
+        done = decisions.ask(self.run_, self.out, Refused(), "evening-2", 1)
+        self.assertEqual((done["asked"], done["failed"]), (0, 4))
+        self.assertEqual(decisions.answers(self.out), {})
+        self.assertEqual(decisions.score(self.run_, self.out)["not asked"], 4)
+        self.assertEqual(json.loads((self.out / "answers.jsonl").read_text().splitlines()[0])["failure"]["code"], "key")
 
 
 if __name__ == "__main__":
