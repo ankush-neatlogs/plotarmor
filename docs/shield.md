@@ -155,6 +155,8 @@ Sub-agents in one process share the call, time, cost, and request counters.
 A handoff to another process starts new counters.
 A restart keeps claim state, but it does not restore costs that were never recorded.
 
+## What you need
+
 Answer these questions for each write tool, where you wrap it:
 
 | Declare | Question | If you leave it out |
@@ -383,6 +385,8 @@ The second row holds within one run, because the error is remembered only there.
 A bulk update can touch several rows. PlotArmor must know the rows of each write to prove that retries touch disjoint rows.
 
 If the tool record does not list the changed row IDs, PlotArmor does not guess. It leaves the duplicate check inconclusive and can return BLOCK, even when the final table has the requested values. Add row IDs to the effect record before relying on a retry after a partial update.
+
+## When two are wanted
 
 The Shield never lets through more writes than the requests of the run ask for, and does not hold back one that is still wanted. If a ticket asks for two equal refunds, two calls make two, also if the answer to the first one was lost. Which of the two calls was meant as a retry does not matter: a third call is answered with a refund that is there, or makes the one that got lost.
 

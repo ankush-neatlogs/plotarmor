@@ -154,11 +154,9 @@ def match(facts: Facts) -> Matching:
         required_identity = tuple(
             name for name in identity or () if tool is None or name in tool.required_fields
         )
+        known_call = source_call is not None or linked_call is not None
         if identity is None or not all(
-            name in call_arguments
-            and call_arguments[name] is not None
-            and name in effect.fields
-            and effect.fields[name] is not None
+            effect.fields.get(name) is not None and (not known_call or call_arguments.get(name) is not None)
             for name in required_identity
         ):
             out.unidentified[effect.id] = (

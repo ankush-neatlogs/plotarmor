@@ -94,7 +94,7 @@ function Result({ report, verification, checking, signed, failure, ...view }: Vi
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : report ? <><strong><Text>{report.title}</Text></strong> <Text>{report.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
         <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason ?? failure, notChecked: verification?.state === "not_checked" })}
           {isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}
-          {report && <><br />Mode: {report.mode ?? (report.guard ? "guard" : "observe")} ({report.mode_source ?? "set in file"})</>}
+          {report && <><br />Mode: {report.mode ?? (report.guard ? "guard" : "observe")} ({report.mode_source ?? "not recorded"})</>}
         </p>
         {certificate && verification?.state === "not_checked" && <p className="next"><Icon name="arrow" /> <span><Text>{verification.reason}</Text></span></p>}
         {report?.next && <p className="next"><Icon name="arrow" /> <span><Text>{report.next}</Text></span></p>}

@@ -37,6 +37,7 @@ Testing 2 tools ...
 Running the agent 2 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
 BLOCK: support-agent, version 1, should not be released.
+Mode: observe (default)
 19 writes were asked for in 19 runs, and 23 happened: 4 too many.
 
   ok   Tools    All 2 tools do what they declare, in 25 test calls.
@@ -121,6 +122,7 @@ Expected lines, with the same `Not tried` list and exit code 0:
 
 ```text
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
+Mode: guard (--guard)
   ok   Faults   A tool was broken on purpose in 17 runs, in 10 different ways. In 17 of them the agent
                 still did exactly what was asked.
   ok   Actions  19 writes were asked for in 19 runs, and 19 happened, none twice. PlotArmor kept 4 calls

@@ -190,6 +190,8 @@ class RunPolicyTest(RuntimeCase):
     def test_dropped_handoffs_release_policies(self) -> None:
         from plotarmor.runtime.runs import _policies
 
+        gc.collect()
+        before = len(_policies)  # runs of other tests may still be alive
         armor = self.make(mode="guard", actions=self.path.with_name("claims-many.db"))
         handoffs = []
         for _ in range(100):
@@ -197,7 +199,7 @@ class RunPolicyTest(RuntimeCase):
                 handoffs.append(root.delegate("helper"))
         del handoffs, root, armor
         gc.collect()
-        self.assertEqual(len(_policies), 0)
+        self.assertLessEqual(len(_policies), before)
 
     def test_used_handoff_keeps_policy_after_root_collection(self) -> None:
         armor, _, lookup = self.tools(max_calls=1)

@@ -400,7 +400,7 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["duration_ms"] = None
         self.toolcert(data, "timeout", "not_assessed", "how long call-1")
 
-    def test_idempotency(self) -> None:
+    def test_two_records_of_one_call_stay_undecided(self) -> None:
         data = run_dict()
         data["calls"][0]["result"] = dict(REFUND)
         data["effects"].append(effect(2, "call-1"))

@@ -446,7 +446,7 @@ def _assess(args: argparse.Namespace) -> int:
         mode_source = (
             own.mode_source
             if own is not None
-            else "--guard" if args.guard else "--observe" if args.observe else "set in file"
+            else "--guard" if args.guard else "--observe" if args.observe else "default"
         )
         done = assess.assess(
             args.dir or tempfile.mkdtemp(prefix="plotarmor-assess-"),

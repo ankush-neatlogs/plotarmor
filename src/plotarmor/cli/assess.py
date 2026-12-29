@@ -176,7 +176,7 @@ def assess(
     tell: Tell = lambda _: None,
     base: str | None = None,
     head: str | None = None,
-    mode_source: str = "set in file",
+    mode_source: str = "default",
 ) -> Done:
     """Assess one version. `directory` must be new or empty, and gets every record.
 
@@ -557,10 +557,10 @@ def load(directory: str | os.PathLike[str], assessment_id: str, mode_source: str
     if mode_source is None:
         try:
             mode_source = str(
-                json.loads((directory / "report.json").read_text(encoding="utf-8")).get("mode_source", "set in file")
+                json.loads((directory / "report.json").read_text(encoding="utf-8")).get("mode_source", "not recorded")
             )
         except (OSError, ValueError, TypeError):
-            mode_source = "set in file"
+            mode_source = "not recorded"
     scope = scope_for(directory)
     records = DirectoryRecords(directory)
     stored = records.get(*scope, Assessment, assessment_id)
