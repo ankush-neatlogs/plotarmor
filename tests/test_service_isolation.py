@@ -242,8 +242,8 @@ _ROWS: tuple[tuple[str, str, str], ...] = (
     ("events", "org_id, project_id, run_id, seq, sha256, event", "'org-1', 'project-1', 'run-x', 1, 'x', '{}'"),
     (
         "action_slots",
-        "org_id, project_id, action_key, slot, target_key, state, record",
-        "'org-1', 'project-1', 'a', 1, 't', 'done', '{}'",
+        "org_id, project_id, action_key, slot, target_key, state, record, tool, settles_at_ms",
+        "'org-1', 'project-1', 'a', 1, 't', 'done', '{}', 'refund', 1",
     ),
     (
         "records",

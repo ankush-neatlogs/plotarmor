@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from plotarmor.client.http import Client
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -30,6 +32,9 @@ class HttpActionStore:
     def __init__(self, client: Client) -> None:
         self._client = client
 
+    def now_ms(self) -> int:
+        return int(self._client.get("/v1/actions:now")["now_ms"])
+
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         body = {"action": action.to_dict(), "attempt": attempt.to_dict(), "now_ms": now_ms}
         return Claim.from_dict(self._client.post("/v1/actions:claim", body))
@@ -51,8 +56,9 @@ class HttpActionStore:
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        job: AcceptedJob | None = None,
     ) -> bool:
-        body = {
+        body: dict[str, Any] = {
             "record": record.to_dict(),
             "state": str(state),
             "now_ms": now_ms,
@@ -62,7 +68,9 @@ class HttpActionStore:
             "result": None if result is None else result.to_dict(),
             "confirmed_by": None if confirmed_by is None else str(confirmed_by),
             "settlement": None if settlement is None else settlement.to_dict(),
+            "job": None if job is None else job.to_dict(),
         }
+        # An older service refuses a field that it does not know. So it is sent only if it says something.
         body = {name: value for name, value in body.items() if value not in (None, [])}
         return bool(self._client.post("/v1/actions:finish", body)["finished"])
 

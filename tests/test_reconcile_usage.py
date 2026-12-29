@@ -586,12 +586,15 @@ class ReconcileUsageTest(unittest.TestCase):
             ("missing token", {key: value for key, value in usage().items() if key != "output_tokens"}),
             ("extra field", usage(cost=8.0)),
             ("empty model", usage(model="")),
+            ("blank model", usage(model="   ")),
+            ("null model", usage(model=None)),
         )
         for name, row in provider_cases:
             with self.subTest(name):
                 code, report, _ = self.run_tool([reserve(), settle()], [row])
                 self.assertEqual(code, 1)
-                self.assertIn("invalid_provider_record", self.codes(report))
+                expected = "unresolved_provider_identity" if "model" in name else "invalid_provider_record"
+                self.assertIn(expected, self.codes(report))
 
         bad_ledger = {"at": 0, "usd": float("nan"), "known": True, "note": "old"}
         with self.subTest("non-finite ledger usd"):
@@ -739,7 +742,14 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertIn("settlement_above_reserved", self.codes(report))
         self.assertIn("cap_exceeded", self.codes(report))
 
-    def test_deterministic_read_only_and_module_exit_code(self) -> None:
+    def test_unresolved_provider_identity_is_not_assessed(self) -> None:
+        provider = {key: value for key, value in usage().items() if key != "model"}
+        code, report, _ = self.run_tool([reserve(), settle()], [provider])
+        self.assertEqual(code, 1)
+        self.assertIn("unresolved_provider_identity", self.codes(report))
+        self.assertIn("unresolved_provider_identity", self.unknown_kinds(report))
+        self.assertEqual(report["counts"]["matched"], 0)
+
         ledger = [
             {"at": 0, "usd": 1.25, "known": True, "note": "old"},
             reserve(),

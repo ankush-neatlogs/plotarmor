@@ -42,7 +42,7 @@ class PageTest(unittest.TestCase):
             with self.subTest(row=row[:2]):
                 date, spend, limits = row[-3:]
                 self.assertRegex(date, r"^\d+ \w{3} (to \d+ \w{3} )?2026$")
-                self.assertRegex(spend, r"^\$\d|^not kept$")
+                self.assertRegex(spend, r"^\$\d|^not kept$|^list-price only:|^not assessed:")
                 self.assertRegex(row[-4], r"^`[0-9a-f]{7}`|^none in front$")
                 self.assertLessEqual(set(re.findall(r"\[(\w)\]", limits)), explained)
 
@@ -53,6 +53,31 @@ class PageTest(unittest.TestCase):
     def test_a_page_without_one_of_the_tables_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "each of these blocks once"):
             numbers.render(ROOT, self.page.replace("<!-- numbers: receipts -->", ""))
+
+
+class HeadlineTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.page = (ROOT / "docs/headline.md").read_text(encoding="utf-8")
+
+    def test_headline_uses_current_stored_intervals(self) -> None:
+        for spec in numbers.SAFERETRY[:3]:
+            model = numbers.Pairs(ROOT, *spec)
+            for measure, label in ((numbers.UNSAFE, "UNSAFE"), (numbers.SUCCESS, "SUCCESS")):
+                row = model.row(measure, numbers.labeled(label))
+                with self.subTest(model=model.name, measure=measure):
+                    self.assertIn(f"| {row[2]} | {row[3]} |", self.page)
+
+    def test_headline_has_evidence_labels(self) -> None:
+        for label in ("PlotArmor commit", "Shield tree", "Date (UTC)", "Spend classification", "Limits", "Evidence status"):
+            with self.subTest(label=label):
+                self.assertIn(label, self.page)
+        self.assertIn("bill absent; cost inconclusive", self.page)
+        self.assertIn("Unassessed claims are inconclusive", self.page)
+
+    def test_headline_does_not_repeat_unsupported_comparators(self) -> None:
+        for phrase in ("GPT-6 Luna", "ACID-Bench", "independent reviewer", "reviewer signed"):
+            with self.subTest(phrase=phrase):
+                self.assertNotIn(phrase, self.page)
 
 
 class SafeRetryTest(unittest.TestCase):

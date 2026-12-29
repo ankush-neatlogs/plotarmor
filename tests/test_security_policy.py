@@ -488,7 +488,6 @@ class ProjectTest(unittest.TestCase):
 class SettlementTest(unittest.TestCase):
     """SEC-005, SEC-009: what a person decided about a write stays on record."""
 
-    @known_gap("IDEM-025")
     def test_a_caller_cannot_drop_a_settlement_or_rename_the_write(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             store = SqliteActionStore(Path(folder, "claims.db"))
@@ -504,8 +503,8 @@ class SettlementTest(unittest.TestCase):
             )
             (stored,) = store.find(first.org_id, first.project_id, first.action_key)
             self.assertTrue(ended or stored.settlements)
-            must(bool(stored.settlements), "the store forgot what a person had decided")
-            must(stored.tool == wanted.tool, "the store renamed the tool of a write")
+            self.assertEqual([said.person for said in stored.settlements], ["ana"])
+            self.assertEqual(stored.tool, wanted.tool)
 
 
 def wanted_place(record: s.ActionRecord) -> tuple[str, str, str, int]:

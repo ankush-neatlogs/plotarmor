@@ -40,9 +40,9 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## This is somebody's laptop
 
-- At most **10 agents** work at one time, counting workers and reviewers but not the coordinator. Until 13:30 IST on 29 December 2026: 19, the last three only for reviews, and at most 5 on Astra while a benchmark run uses the same gateway. The coordinator starts a new one only when one of them has ended.
+- At most **20 agents** work at one time, counting workers and reviewers but not the coordinator. Something heavy still runs alone. The coordinator starts a new one only when one of them has ended.
 - While you work, run only the tests of your own module. Run the full suite once, before the handoff.
-- **Until the end of 29 December 2026** a worker does not run the full check before the handoff. The handoff says "full check not run" and lists what was run: the tests of the module and of every module that imports a changed one, Ruff, mypy on `src` with the extras installed, and `git diff --check`. Service and storage work also runs its Postgres and compose tests. The coordinator tests the exact merged tree before each push to `main`, for at most four branches that touch different files. A group goes to `task/land-N`, and a green run on GitHub for that commit is enough, together with what GitHub does not have, run here once: the secret scan and the checks for left-over processes. A group that touches the Shield, ToolCert or certificates, and each commit that gets a jury tag, also passes the full check here. The Shield, and TOOL-016 with BENCH-034, land alone. A branch that breaks a group is taken out and goes back to its author; nobody repairs on `main`. After the last landing before 15:00 IST, the full check and the README steps run once from a fresh clone.
+- **Until the demo on 30 December 2026** a worker does not run the full check before the handoff. The handoff says "full check not run" and lists what was run: the tests of the module and of every module that imports a changed one, Ruff, mypy on `src` with the extras installed, and `git diff --check`. Service and storage work also runs its Postgres and compose tests. The coordinator tests the exact merged tree before each push to `main`, for at most four branches that touch different files. A group goes to `task/land-N`, and a green run on GitHub for that commit is enough, together with what GitHub does not have, run here once: the secret scan and the checks for left-over processes. A group that touches the Shield, ToolCert or certificates, and each commit that gets a jury tag, also passes the full check here. The Shield, and TOOL-016 with BENCH-034, land alone. A branch that breaks a group is taken out and goes back to its author; nobody repairs on `main`. After the last landing before 15:00 IST, the full check and the README steps run once from a fresh clone.
 - No parallel test runners, and no mutation, fuzz, simulation or load runs in the background. Something heavy runs alone, after the coordinator agrees, on at most 4 cores.
 - At most one browser runs at a time across all workers. Close it when the check is done.
 - Before the handoff, stop every server, browser, container and test process that you started, and check that none is left.
@@ -57,7 +57,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
-**29 December 2026:** Claude works again, on `claudeAgent-neatlogs`, as much as possible until 13:30 IST and then only if the user says so. GPT-6.3 Astra works beside it. Where both are free, Claude reviews what Astra wrote and Astra reviews what Claude wrote. No Claude model is a model under test.
+**Since 13:30 IST on 29 December 2026** the workers and reviewers are GPT-6.3 Astra, GPT-6.1 Sol and DeepSeek 1214. Claude is only the coordinator. Under test, on OpenRouter: DeepSeek 1214, Claude Haiku 5.5 and Qwen3.8 Flash; on the third-party gateway: Astra.
 
 | Model | Target | Effort | Used for |
 |---|---|---|---|

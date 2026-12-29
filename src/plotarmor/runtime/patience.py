@@ -111,6 +111,9 @@ class PatientActions:
         self._store = store
         self._patience = Patience(seconds)
 
+    def now_ms(self) -> int:
+        return self._patience.call(self._store.now_ms)
+
     def claim(self, *args: Any, **kwargs: Any) -> Claim:
         return self._patience.call(self._store.claim, *args, **kwargs)
 

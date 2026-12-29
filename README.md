@@ -115,7 +115,9 @@ Then let PlotArmor try every way to break it, as it did with the built-in agent.
 
 It really calls your tools, dozens of times and with wrong input, so nothing runs before you say in the file that they lead to a test system. [The example has 45 lines](examples/own_agent/studio.py), and its answer is BLOCK: three places in the class are booked twice. The page says why, and **What to add** has the lines for the file that close what is still open.
 
-**[The quickstart](docs/quickstart.md)** does this step by step in about 15 minutes, and your first own tool takes about 25 more. [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, and what is not covered. LangGraph, OpenAI Agents and Anthropic have [adapters](docs/frameworks.md).
+To start with your own, run `.venv/bin/plotarmor init`. It writes `plotarmor_agent.py`, a file with a made-up agent and two tools that works as it is, and says how to put your own in, part by part.
+
+**[The quickstart](docs/quickstart.md)** goes through all of it step by step in about 15 minutes, and your first own tool takes about 25 more. [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, and what is not covered. LangGraph, OpenAI Agents and Anthropic have [adapters](docs/frameworks.md).
 
 - **Your agent reaches its tools through MCP?** Put [a proxy](docs/mcp.md) in front of the server. Neither the agent nor the server is changed.
 - **Your agent runs in Node.js?** [The TypeScript client](sdk/typescript/README.md) records it, and `plotarmor` gives the verdict. It only records: it stops nothing.

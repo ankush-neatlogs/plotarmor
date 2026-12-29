@@ -154,7 +154,6 @@ class ActionTest(unittest.TestCase):
         with self.assertRaisesRegex(s.NoIdentity, "no order_id"):
             action({"amount_minor": 5000})
 
-
 class PayloadTest(unittest.TestCase):
     def test_says_what_is_missing(self) -> None:
         payload = s.Payload.of({"order": {"email": "a@example.com", "id": 1}}, redact=("email",))
@@ -246,6 +245,12 @@ class JsonSchemaTest(unittest.TestCase):
             ),
         )
         self.assertEqual(mismatches({"type": "integer"}, True), ("value must be integer",))
+
+    def test_json_equality_is_recursive_and_keeps_booleans_separate(self) -> None:
+        schema = {"const": {"ok": True, "items": [1, {"value": 2}]}}
+        self.assertEqual(mismatches(schema, {"ok": True, "items": [1.0, {"value": 2.0}]}), ())
+        self.assertNotEqual(mismatches(schema, {"ok": 1, "items": [1, {"value": 2}]}), ())
+        self.assertNotEqual(mismatches(schema, {"ok": True, "items": [1, {"value": True}]}), ())
 
     def test_names_keywords_that_it_cannot_decide(self) -> None:
         schema = {"type": "object", "properties": {"a": {"oneOf": []}}, "format": "x"}

@@ -235,7 +235,8 @@ class ErrorInfo(Record):
 @dataclass(frozen=True, slots=True)
 class ToolResult(Record):
     """What the agent received. With an injected fault or the Shield, the tool may have done
-    something else: `fault_applied` and `shield_decision` say what."""
+    something else: `fault_applied` and `shield_decision` say what. `effect_hidden`: the answer named its
+    effect, and the owner keeps the id out of the record."""
 
     call_id: str
     status: ResultStatus
@@ -244,8 +245,11 @@ class ToolResult(Record):
     error: ErrorInfo | None = None
     effect_id: str | None = None
     kind: Literal["tool_result"] = "tool_result"
+    effect_hidden: bool = added(False)
 
     def validate(self) -> None:
+        if self.effect_hidden and self.effect_id is not None:
+            raise ContractError("effect_hidden", "is for an answer whose effect_id is not here")
         if (self.status is ResultStatus.OK) != (self.result is not None):
             raise ContractError("result", "is for an ok call, and only for it")
         if (self.status is ResultStatus.OK) == (self.error is not None):
@@ -261,6 +265,17 @@ class Decision(StrEnum):
     NOT_NEEDED = "not_needed"  # the tool declares that a repeat has no second effect
     UNPROTECTED = "unprotected"  # the write has no identity, so a repeat cannot be recognized
     SHIELD_FAILED = "shield_failed"  # PlotArmor failed. `enforced` says if the write was refused
+
+
+@dataclass(frozen=True, slots=True)
+class TotalMoved(Record):
+    """The number `field` before an attempt and now. One write moves it by `step`. No other write that
+    PlotArmor knows of can have moved it in between. It proves less than a record."""
+
+    field: str
+    before: float
+    after: float
+    step: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +298,7 @@ class ShieldDecision(Record):
     found_effect_ids: tuple[str, ...] | None = None  # None: no read-back was made
     ran_in_run: str | None = added(None)
     extra_effect_ids: tuple[str, ...] = added(())
+    total: TotalMoved | None = added(None)  # what the decision rests on, if it rests on a total
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:
