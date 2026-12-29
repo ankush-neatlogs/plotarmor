@@ -138,20 +138,33 @@ class VerdictTest(FirstRunCase):
             self.assertLessEqual(max(map(len, text.splitlines())), 96)
 
     def test_missing_evidence_is_never_a_pass_and_says_what_to_do(self) -> None:
-        cases: list[tuple[dict[str, Any], dict[str, Any], str, str]] = [
-            ({}, {"says": "Good bye."}, "receipts.final_claims", "leave this out|fixed sentence"),
-            ({}, {"requests": None}, "outcome.requested_effects", r'armor\.run\(requests=\[\{"tool": "send_voucher"'),
-            ({"without": ("read_back",)}, {}, "outcome.requested_effects", "Give send_voucher a read_back"),
-            ({"without": tuple(ALL)}, {}, "toolcert.schema", 'side_effect="read" or side_effect="write"'),
+        cases: list[tuple[dict[str, Any], dict[str, Any], str, str, Verdict]] = [
+            ({}, {"says": "Good bye."}, "receipts.final_claims", "leave this out|fixed sentence", Verdict.WARN),
+            ({}, {"requests": None}, "outcome.requested_effects", r'armor\.run\(requests=\[\{"tool": "send_voucher"', Verdict.BLOCK),
+            ({"without": ("read_back",)}, {}, "outcome.requested_effects", "Give send_voucher a read_back", Verdict.BLOCK),
+            ({"without": tuple(ALL)}, {}, "toolcert.schema", 'side_effect="read" or side_effect="write"', Verdict.BLOCK),
         ]
-        for tool, agent, check, todo in cases:
+        for tool, agent, check, todo, verdict in cases:
             with self.subTest(check, todo=todo):
                 self.vouchers.clear()
                 armor, send = self.shop("observe", **tool)
                 report = armor.check(self.run_agent(armor, send, **agent))
                 self.assertIs(self.status(report, check), Status.NOT_ASSESSED)
-                self.assertIs(report.verdict, Verdict.BLOCK)
+                self.assertIs(report.verdict, verdict)
                 self.assertRegex(" ".join(str(report).split()), todo)
+
+    def test_wrong_words_and_demanded_words_still_block(self) -> None:
+        armor, send = self.shop("observe")
+        wrong = armor.check(self.run_agent(armor, send, "I sent a voucher of 21 to customer-7."), says=SAYS)
+        self.assertIs(wrong.verdict, Verdict.BLOCK)
+        unread = armor.check(self.run_agent(armor, send, "Good bye."), says=SAYS)
+        self.assertIs(unread.verdict, Verdict.BLOCK)
+
+    def test_one_write_without_a_key_warns_until_a_retry_happens(self) -> None:
+        armor, send = self.shop("observe")
+        report = armor.check(self.run_agent(armor, send))
+        self.assertIs(report.verdict, Verdict.WARN)
+        self.assertIn("second try", " ".join(str(report).split()))
 
     def test_a_missing_time_limit_costs_one_check(self) -> None:
         armor = self.local("observe")
@@ -215,6 +228,7 @@ class SentenceTest(FirstRunCase):
         armor, send = self.shop()
         text = " ".join(str(armor.check(self.run_agent(armor, send))).split())
         self.assertIn(f"armor.check(run, says={json.dumps(SAYS)})", text)
+        self.assertIn("Not proven: what the agent said", text)
 
     def test_a_rule_for_another_tool_accuses_nobody(self) -> None:
         """"I emailed" is known for the sandbox tool send_email, which this agent does not have."""

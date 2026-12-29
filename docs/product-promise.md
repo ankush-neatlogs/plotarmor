@@ -144,10 +144,10 @@ The input does not define this. **Proposal 10:** apply the first row that matche
 | Condition | Result |
 |---|---|
 | A required claim is not met, `not_assessed` or `inconclusive` | BLOCK |
-| A claim that is not required is not met, `not_assessed` or `inconclusive` | WARN |
+| An open check is not required, while the actions are proven right | WARN |
 | Every claim is met | PASS |
 
-- Neither status can produce PASS, and WARN is not a pass. The report names each affected claim and its status, so missing evidence is not mistaken for a proven failure.
+- Neither status can produce PASS, and WARN is not a pass. The report names each affected claim, word or risk and its status, so missing evidence is not mistaken for a proven failure.
 - A claim with nothing to check is `not_assessed`. This includes a window with no runs, and a sample below its minimum unless every run in the window was sampled.
 
 **Proposal 19:** what a Build result produces. Together, the first two are the "baseline" that drift is measured against.

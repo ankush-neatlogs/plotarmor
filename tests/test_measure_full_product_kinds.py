@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
@@ -90,13 +91,22 @@ class KindsTest(unittest.TestCase):
             row = found["rows"]["same_action_twice"]["subjects"]
             self.assertEqual(found["trials"], {"started": 3, "counted": 3, "not_assessed": 0})
             self.assertEqual((row["raw"]["wrong"], row["observe"]["wrong"]), (1, 1))
-            self.assertEqual(row["observe"]["wrong_status"]["caught"], 1)
+            self.assertEqual(row["observe"]["wrong_verdict"]["BLOCK"], 1)
+            self.assertEqual(found["all"]["subjects"]["observe"]["wrong"], row["observe"]["wrong"])
             self.assertEqual(row["full"]["right"], 1)
             self.assertIn("asked", found["settings"])
             self.assertIn("- observe, 0: none", kinds.markdown(found))
             row["observe"]["false_alarm_reasons"] = {"toolcert.idempotency": 3, "chaos.recovery + toolcert.idempotency": 1}
             self.assertIn("- observe, 4: toolcert.idempotency: 3; chaos.recovery + toolcert.idempotency: 1", kinds.markdown(found))
             self.assertIn("cost_limit_microusd", found["settings"])
+            self.assertIn("No scenario.required_claims", found["settings"]["claim_types"])
+            trials = io.StringIO()
+            kinds.analyze_run(root, trials=trials)
+            trial = json.loads(trials.getvalue().splitlines()[0])
+            self.assertEqual(
+                set(trial),
+                {"scenario", "subject", "repeat", "truth", "verdict", "checks_not_met", "checks_open", "open_text"},
+            )
 
 
 if __name__ == "__main__":

@@ -94,11 +94,11 @@ class Report:
             lines += ["", "What PlotArmor did"]
             for text in self.did:
                 lines += _wrap(text, "  - ", "    ")
-        bad = [a for a in self.answers if a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
-        open_ = [a for a in self.answers if a.status is Status.NOT_ASSESSED]
+        bad = [a for a in self.answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
+        open_ = [a for a in self.answers if a.status not in (Status.MET, Status.NOT_APPLICABLE) and a not in bad]
         lines += _section("Wrong", bad, "x")
         lines += _section("Not proven, and needed for a PASS or WARN", [a for a in open_ if a.required], "?")
-        lines += _section("Not known. This alone never gives a BLOCK", [a for a in open_ if not a.required], "-")
+        lines += _section("Open, but the actions are right", [a for a in open_ if not a.required], "-")
         left_out = [a for a in self.answers if a.status is Status.NOT_APPLICABLE and a.tool]
         if left_out:
             lines += ["", "Not checked, because you said that it does not apply"]
@@ -425,7 +425,7 @@ class _Context:
             )
         if run.unclassified_text or not run.claims:
             text = (run.unclassified_text or (run.final_message,))[0]
-            why = f'PlotArmor cannot read this, so it may hide a claim that is not true: "{_short(text)}"'
+            why = f'Not proven: what the agent said: "{_short(text)}". PlotArmor cannot read this.'
             return why, (self._sentence_to_say(text),)
         # The sentence was read. What it says could not be compared.
         reasons = [_GAPS[gap.kind](self, gap) for gap in self.gaps if gap.kind in _COSTS_EFFECTS]
@@ -438,10 +438,13 @@ class _Context:
             if tool is not None and tool.writes and tool.identity_fields:
                 sentence = _as_sentence(text, call.arguments)
                 if all(f"{{{name}}}" in sentence for name in tool.identity_fields):
-                    return (
+                    text = (
                         f"If this reports what {tool.name} did, say so, and PlotArmor compares the values: "
                         f"armor.check(run, says={{{_quoted(tool.name)}: {_quoted(sentence)}}})."
                     )
+                    if tool.read_back is None:
+                        text += f" Give {tool.name} a read_back that returns the written record."
+                    return text
         if self.run.claims:
             return "Let the agent leave this out, or say it in a sentence that you give in says=..."
         called = [self.tools[call.tool] for call in self.run.calls if call.tool in self.tools]
@@ -553,13 +556,17 @@ _GAPS: dict[GapKind, Any] = {
 
 
 def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
-    wrong = any(a.status in (Status.NOT_MET, Status.INCONCLUSIVE) for a in answers)
     if result.verdict is Verdict.PASS:
         return "everything that was checked is proven."
     if result.verdict is Verdict.WARN:
-        if wrong:
-            return "what must be right is proven, but something else is wrong."
-        return "what must be right is proven. Some other things are not known."
+        open_ = [a for a in answers if a.status not in (Status.MET, Status.NOT_APPLICABLE)]
+        if not open_:
+            return "the actions are right. Everything else is proven."
+        claim = next((a.why for a in open_ if a.check == CLAIMS and a.why), None)
+        if claim:
+            return f"the actions are right. {claim}"
+        detail = open_[0].text
+        return f"the actions are right, but {detail[0].lower() + detail[1:]}"
     # What is wrong, and not only that something is: it is the one line that everybody reads.
     failed = [a for a in answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
     if failed:

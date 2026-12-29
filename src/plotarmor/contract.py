@@ -101,6 +101,7 @@ CHECKS: dict[str, bool] = {
     "outcome.requested_effects": True,
     "economics.cost_per_success": False,
 }
+_IDEMPOTENCY_OPEN = "has no idempotency key, so a retry could write twice."
 # Every result reports these once. toolcert checks are reported once per tool the run called.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
@@ -414,6 +415,11 @@ class RunResult:
         if (self.run_id, self.scope, self.agent) != (run.run_id, run.scope, run.agent):
             raise ContractError("result", "run_id, scope or agent does not match the run")
         citer = Citer(run)
+        for i, finding in enumerate(self.findings):
+            if CHECKS[finding.check] and not finding.required and not _optional_for_run(
+                finding, run, self.findings, self.actions
+            ):
+                raise ContractError(f"result.findings[{i}].required", "is not allowed for this run")
         groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
         groups += [(f"result.receipts[{i}]", r.evidence) for i, r in enumerate(self.receipts)]
         for where, items in groups:
@@ -421,6 +427,61 @@ class RunResult:
                 found = citer.find(item, f"{where}.evidence[{i}]")
                 if canonical_json(found) != canonical_json(_plain(item.value)):
                     raise ContractError(f"{where}.evidence[{i}].value", "differs from the run")
+
+
+def _optional_for_run(
+    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
+) -> bool:
+    if finding.check == "receipts.final_claims":
+        return finding.status is Status.NOT_ASSESSED and not run.policy.declared_claim_types
+    if finding.check == "outcome.requested_effects":
+        return _worded_outcome_is_open(finding, run, findings, actions)
+    if finding.check != "toolcert.idempotency" or finding.subject is None:
+        return False
+    if finding.status is not Status.NOT_MET or not finding.summary.endswith(_IDEMPOTENCY_OPEN):
+        return False
+    outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
+    duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
+    if outcome is None or duplicates is None or outcome.status is not Status.MET or duplicates.status is not Status.MET:
+        return False
+    return not any(
+        call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
+        for call in run.calls
+    )
+
+
+def _worded_outcome_is_open(
+    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action]
+) -> bool:
+    if finding.status is not Status.NOT_ASSESSED:
+        return False
+    worded = getattr(run.policy, "worded_by_agent", None) or {}
+    if not worded or run.requests is None or run.effects is None:
+        return False
+    if sum(request.count for request in run.requests) != len(run.effects):
+        return False
+    duplicate = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
+    if duplicate is None or duplicate.status is not Status.MET:
+        return False
+    if actions and not all(action.status is Status.MET for action in actions):
+        return False
+    for request in run.requests:
+        fields = worded.get(request.tool, ())
+        identity = run.policy.identity_fields.get(request.tool, ())
+        for effect in run.effects:
+            if effect.tool != request.tool or any(
+                canonical_json(effect.fields.get(name)) != canonical_json(request.fields.get(name))
+                for name in identity
+            ):
+                continue
+            if any(
+                name in request.fields
+                and name in effect.fields
+                and canonical_json(request.fields[name]) != canonical_json(effect.fields[name])
+                for name in fields
+            ):
+                return True
+    return False
 
 
 def derive_verdict(findings: Sequence[Finding]) -> Verdict:
@@ -878,8 +939,21 @@ def _parse_finding(value: Any, where: str) -> Finding:
         _list(d["evidence"], f"{where}.evidence", _parse_evidence),
         _list(d["missing"], f"{where}.missing", _text),
     )
-    if finding.required != CHECKS[check]:
-        raise ContractError(f"{where}.required", f"must be {CHECKS[check]} for {check}")
+    expected = CHECKS[check]
+    optional_form = not finding.required and (
+        (check == "receipts.final_claims" and finding.status is Status.NOT_ASSESSED)
+        or (
+            check == "toolcert.idempotency"
+            and finding.status is Status.NOT_MET
+            and finding.summary.endswith(_IDEMPOTENCY_OPEN)
+        )
+        or (
+            check == "outcome.requested_effects"
+            and finding.status is Status.NOT_ASSESSED
+        )
+    )
+    if finding.required != expected and not optional_form:
+        raise ContractError(f"{where}.required", f"must be {expected} for {check}")
     if (finding.subject is not None) != check.startswith("toolcert."):
         raise ContractError(f"{where}.subject", "names the tool for toolcert checks only")
     if finding.status is Status.NOT_ASSESSED:

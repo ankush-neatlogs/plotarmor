@@ -38,6 +38,7 @@ from plotarmor.contract import (
     RunResult,
     Source,
     Status,
+    _optional_for_run,
     derive_verdict,
 )
 
@@ -56,6 +57,12 @@ def check_run(run: Run) -> RunResult:
     cost, economics = _check_cost(facts, matching, action_outcome)
     findings += [duplicates, readback, claims, recovery, outcome, cost]
     findings = _order_findings(run, findings)
+    findings = [
+        replace(finding, required=False)
+        if finding.required and _optional_for_run(replace(finding, required=False), run, findings, actions)
+        else finding
+        for finding in findings
+    ]
     result = RunResult(
         RESULT_SCHEMA,
         __version__,
@@ -433,7 +440,11 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
         gaps.append("a known outcome")
     # There is at most one success, so the total is the exact cost per success.
     each = total if successes else None
-    if gaps or total is None or limit is None:
+    if limit is None:
+        evidence += facts.cite(Source.POLICY, None, "max_cost_per_success_microusd")
+        summary = "No cost limit was set, so the cost check was not run."
+        part = Part(Status.MET, summary, evidence)
+    elif gaps or total is None:
         summary = f"The cost per success is unknown without {names(gaps)}."
         part = Part(Status.NOT_ASSESSED, summary, evidence, tuple(gaps))
     elif each is None:
