@@ -276,6 +276,26 @@ class StartingARun(Case):
                     self.assertIn(said, errors)
         self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
 
+    def test_a_model_that_started_anew_has_a_pin_of_its_own(self) -> None:
+        tree, other = command._shield_tree(), PIN[::-1]
+        row = {**STOP, "jobs": 1, "cap_usd": 1}
+        models = {"deepseek-1214": {**row, "commit": PIN, "shield_tree": tree}, "haiku": row}
+        plan = command._plan(self.plan(commit=other, shield_tree=tree, models=models))
+        self.assertEqual(command._pinned(plan, "deepseek-1214"), (PIN, tree))
+        self.assertEqual(command._pinned(plan, "haiku"), (other, tree))
+        opened = {**models, "deepseek-1214": {**row, "commit": None, "shield_tree": None}}
+        self.assertEqual(command._without_the_pin(plan), command._without_the_pin(command._plan(self.plan(commit=other, shield_tree=tree, models=opened))))
+        # Open for one model is open, whatever the other one has, and half a pin is no plan.
+        with (
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=tree, models=opened)),
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            code, _, errors = self.real("deepseek-1214")
+        self.assertEqual((code, "does not pin a commit" in errors), (2, True))
+        with self.assertRaises(command.Refused):
+            command._plan(self.plan(models={"haiku": {**row, "commit": PIN}}))
+
     def test_a_paid_run_refuses_a_mismatched_shield_tree_before_health(self) -> None:
         with (
             patch.object(command, "_commit", return_value=PIN),
@@ -705,6 +725,10 @@ class TheCommittedPlan(unittest.TestCase):
         self.assertEqual((haiku["limit_usd"], cheap["limit_usd"], haiku["limit_set_on"]), (30, 200, "2026-12-29"))
         self.assertGreater(haiku["pause_s"], 0)
         self.assertEqual((haiku["failures_in_a_row"], haiku["failures_in_all"]), (8, 100))
+        # DeepSeek had to start anew. The pin of the finished Haiku run stays what it was.
+        self.assertEqual(command._pinned(plan, "haiku"), ("9a950286c3b94066c61581b2672a7969ce7a5543", "90f25df0bc401f0127c49bbd5da3f9865b4242d8"))
+        self.assertEqual((cheap["failures_in_a_row"], cheap["failures_in_all"], cheap["retries"]), (8, 1000, 5))
+        self.assertNotEqual(command._pinned(plan, "deepseek-1214")[0], command._pinned(plan, "haiku")[0])
         # The benchmark waits longer for an answer than the relay waits for the provider, or a request would be sent twice.
         self.assertGreater(plan["model_timeout_s"], 900)
         self.assertGreater(plan["deadline_s"], plan["model_timeout_s"])

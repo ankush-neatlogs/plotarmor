@@ -288,20 +288,21 @@ def start(args: argparse.Namespace) -> int:
     if not rehearsal:
         if not FULL.fullmatch(args.commit):
             raise Refused("Give --commit with all 40 characters of the pinned commit. Nothing was sent.")
-        if plan["commit"] is None:
+        pinned, tree = _pinned(plan, args.model)
+        if pinned is None:
             raise Refused(
                 "The plan does not pin a commit. A commit cannot name itself, so its own plan is open: "
                 "give the plan.json of main with --plan. Nothing was sent."
             )
         if _without_the_pin(plan) != _without_the_pin(_plan(PLAN)):
             raise Refused(f"{args.plan} differs from the plan of this checkout in more than the pin. Nothing was sent.")
-        if plan["commit"] != args.commit:
-            raise Refused(f"The plan pins {plan['commit']}, not {args.commit}. Nothing was sent.")
-        if plan["shield_tree"] is None:
+        if pinned != args.commit:
+            raise Refused(f"The plan pins {pinned}, not {args.commit}. Nothing was sent.")
+        if tree is None:
             raise Refused("The plan does not pin the Shield tree. Nothing was sent.")
-        if plan["shield_tree"] != _shield_tree():
+        if tree != _shield_tree():
             raise Refused(
-                f"The plan pins Shield tree {plan['shield_tree']}, but this checkout has {_shield_tree()}. Nothing was sent."
+                f"The plan pins Shield tree {tree}, but this checkout has {_shield_tree()}. Nothing was sent."
             )
         if commit != args.commit:
             raise Refused(
@@ -441,7 +442,8 @@ def _run_locked(
     command = [sys.executable, "-m", "plotarmor", "bench", "run", "--suite", plan["suite"], "--scenarios", str(scenarios)]
     command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(mine["repeats"]), "--jobs", str(mine["jobs"])]
     wait = str(plan["model_timeout_s"])
-    command += ["--deadline-s", str(plan["deadline_s"]), "--timeout-s", wait, "--total-timeout-s", wait, "--retries", "1"]
+    command += ["--deadline-s", str(plan["deadline_s"]), "--timeout-s", wait, "--total-timeout-s", wait]
+    command += ["--retries", str(mine.get("retries", 1))]
     command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
     command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}"]
     command += ["--continue" if earlier else "--out", str(out / "bench")]
@@ -740,8 +742,7 @@ def _not_admitted(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def _pin(run: Mapping[str, Any]) -> dict[str, Any]:
     """Whether the plan of this checkout pins the commit and Shield tree that the run recorded. Only then is a run with a
     model a result. An open plan pins nothing."""
-    pinned = _plan(PLAN)["commit"]
-    tree = _plan(PLAN).get("shield_tree")
+    pinned, tree = _pinned(_plan(PLAN), run["model"])
     return {
         "plan": pinned,
         "run": run["commit"],
@@ -870,8 +871,13 @@ def _plan(path: Path) -> dict[str, Any]:
         plan = budget_object(path.read_text(encoding="utf-8"))
         subjects, models = plan["subjects"], plan["models"].values()
         ok = (
-            (plan["commit"] is None or (isinstance(plan["commit"], str) and FULL.fullmatch(plan["commit"]) is not None))
-            and (plan.get("shield_tree") is None or (isinstance(plan.get("shield_tree"), str) and FULL.fullmatch(plan["shield_tree"]) is not None))
+            all(
+                pin is None or (isinstance(pin, str) and FULL.fullmatch(pin) is not None)
+                for row in (plan, *models) for pin in (row.get("commit"), row.get("shield_tree"))
+            )
+            and "commit" in plan
+            and all(("commit" in m) == ("shield_tree" in m) for m in models)
+            and all(type(m.get("retries", 1)) is int and 0 <= m.get("retries", 1) <= 5 for m in models)
             and isinstance(plan["suite"], str)
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
@@ -897,8 +903,19 @@ def _commit() -> str:
     return commit + ("+changes" if changed.strip() else "")
 
 
+def _pinned(plan: Mapping[str, Any], model: str) -> tuple[str | None, str | None]:
+    """The commit and the Shield tree for this model. A model that had to start anew has a pin of its own, so
+    that the finished run of the other one keeps its pin."""
+    row = plan["models"].get(model, {})
+    pin = row if "commit" in row else plan
+    return pin["commit"], pin.get("shield_tree")
+
+
 def _without_the_pin(plan: Mapping[str, Any]) -> dict[str, Any]:
-    return {name: value for name, value in plan.items() if name not in ("commit", "shield_tree")}
+    def rest(row: Mapping[str, Any]) -> dict[str, Any]:
+        return {name: value for name, value in row.items() if name not in ("commit", "shield_tree")}
+
+    return {**rest(plan), "models": {name: rest(row) for name, row in plan["models"].items()}}
 
 
 def _is_committed(plan: Path) -> bool:
