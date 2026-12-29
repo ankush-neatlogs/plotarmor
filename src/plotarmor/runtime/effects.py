@@ -139,6 +139,12 @@ class Calls:
         """The run or a sub-agent called the tool after this event, or may have."""
         return not all(self.order.before(call, event) for call in self._calls_of(tool))
 
+    def called_in_the_moment_of(self, tool: str, event: Event) -> bool:
+        """Nobody can tell if this event came after the last call to the tool, and only because a call has the
+        same millisecond."""
+        open_ = [call for call in self._calls_of(tool) if not self.order.before(call, event)]
+        return bool(open_) and all(self.order.is_tie(call, event) for call in open_)
+
     def began_before(self, first: str, second: str) -> bool:
         """For certain."""
         return self.order.before(self._started[first][1], self._started[second][1])
@@ -302,7 +308,8 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
-def _seen(events: Iterable[Event]) -> dict[str, int]:
+def seen_in(events: Iterable[Event]) -> dict[str, int]:
+    """The number of the last event of each run."""
     last: dict[str, int] = {}
     for event in events:
         last[event.run_id] = max(event.seq, last.get(event.run_id, 0))
@@ -345,7 +352,7 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
         if stored is not None:
             names.append(name)
             effects += stored
-    return EffectsRead(tuple(names), tuple(effects), seen=_seen(calls.events))
+    return EffectsRead(tuple(names), tuple(effects), seen=seen_in(calls.events))
 
 
 def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
@@ -356,15 +363,18 @@ def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> b
     return last is not None and not any(calls.called_after(name, last) for name in tools)
 
 
-def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
-    """The same for effects that all happened during this run, such as those of a sandbox."""
+def attributed(
+    events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None
+) -> EffectsRead:
+    """The same for effects that all happened during this run, such as those of a sandbox. `seen` is what was on
+    record before somebody read them, and None if nobody noted it."""
     calls, names, out = Calls(events), tuple(tools), []
     given = list(effects)
     for name in names:
         known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
         tool = calls.tools.get(name)
         out += known if tool is None else [_stored(tool, effect) for effect in known]
-    return EffectsRead(names, tuple(out), seen=_seen(calls.events))
+    return EffectsRead(names, tuple(out), seen=None if seen is None else dict(seen))
 
 
 def drive(flow: Flow) -> Any:

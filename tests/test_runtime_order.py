@@ -21,7 +21,7 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import passport
-from plotarmor.contract import Status, Verdict
+from plotarmor.contract import Effect, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import ToolTimeout
 from plotarmor.runtime import Armor, Handoff, SqliteEventStore, to_run
@@ -29,6 +29,7 @@ from plotarmor.runtime.effects import Calls
 from plotarmor.runtime.referee import find_gaps
 from plotarmor.runtime.runs import Run
 from plotarmor.schema import (
+    ContractError,
     EffectsBefore,
     EffectsRead,
     Event,
@@ -196,6 +197,48 @@ class ReadingTest(OrderCase):
                 status = self.judge(armor.read(run.id))
                 self.assertIs(status[OUTCOME], Status.NOT_ASSESSED if late else Status.MET)
 
+    def test_a_reading_that_claims_more_than_is_on_record_covers_nothing(self) -> None:
+        armor = self.make()
+        run = self.refund_twice(armor, System(armor, False), handoff=True, reads=False)
+        events = armor.read(run.id)
+        helper = next(event.run_id for event in events if event.run_id != run.id)
+        reading = next(event for event in events if isinstance(event.body, EffectsRead))
+        last = {event.run_id: event.seq for event in events}
+
+        def says(**seen: int) -> Status:
+            named = {{"mine": run.id, "helper": helper, "nobody": "run-nobody"}[name]: n for name, n in seen.items()}
+            body = replace(reading.body, seen=named)  # type: ignore[type-var]
+            return self.judge([replace(e, body=body) if e is reading else e for e in events])[OUTCOME]
+
+        mine = reading.seq - 1
+        self.assertIs(says(mine=mine, helper=last[helper]), Status.MET)  # a lie that only the recorder could tell
+        self.assertIs(says(mine=mine, helper=last[helper] + 1), Status.NOT_ASSESSED)
+        self.assertIs(says(mine=mine, helper=last[helper], nobody=1), Status.NOT_ASSESSED)
+        self.assertIs(says(helper=last[helper]), Status.NOT_ASSESSED)
+        for number in (reading.seq, 1_000_000):
+            with self.assertRaisesRegex(ContractError, "body.seen.*not before the reading"):
+                says(mine=number)
+        with self.assertRaises(ContractError):
+            says(mine=mine, helper=0)
+
+    def test_effects_that_someone_else_read(self) -> None:
+        """A helper calls the tool while the program reads by itself, and the clock stands still."""
+        for noted, late in product((False, True), (False, True)):
+            with self.subTest(noted=noted, late=late):
+                armor = self.make()
+                system = System(armor, False)
+                with armor.run(requests=ASKED) as run:
+                    with armor.run():
+                        asyncio.run(system.pay("key-1"))
+                    seen = run.seen() if noted else None
+                    found = [Effect(r["refund_id"], "create_refund", None, r["key"], dict(ASKED[0]["fields"])) for r in system.refunds]  # type: ignore[call-overload]
+                    if late:
+                        with armor.run():
+                            asyncio.run(system.pay("key-2", lose=True))
+                    run.record_effects(["create_refund"], found, seen)
+                status = self.judge(armor.read(run.id))[OUTCOME]
+                self.assertIs(status, Status.MET if noted and not late else Status.NOT_ASSESSED)
+
     def test_a_second_reading_settles_it(self) -> None:
         armor = self.make()
         system = System(armor, True)
@@ -216,12 +259,26 @@ class StoredTest(OrderCase):
             at = START + 10 + (shift if event.run_id != run.id else 0)
             body = replace(event.body, seen=None) if isinstance(event.body, EffectsRead) else event.body
             out.append(replace(event, at_ms=at, body=body))
+        self.stored_events = out
         return out
 
     def test_a_tie_is_no_order_and_the_rest_reads_as_before(self) -> None:
         for shift, status in ((-1, Status.MET), (0, Status.NOT_ASSESSED), (1, Status.NOT_ASSESSED)):
             with self.subTest(shift=shift):
-                self.assertIs(self.judge(self.stored(shift))[OUTCOME], status)
+                events = self.stored(shift)
+                self.assertIs(self.judge(events)[OUTCOME], status)
+                kinds = {-1: [], 0: ["same_moment"], 1: ["not_read"]}[shift]
+                self.assertEqual([gap.kind.value for gap in find_gaps(events)], kinds)
+
+    def test_the_report_says_that_it_is_the_millisecond(self) -> None:
+        armor = self.make()
+        for event in self.stored(0):
+            armor.events.append(event)
+        root = next(event.run_id for event in self.stored_events if event.seq == 1)
+        said = " ".join(str(armor.check(root, says=SAYS)).split())
+        self.assertIn("in the same millisecond in which a sub-agent called it, so nobody knows which came first", said)
+        self.assertIn("-> Record the run again.", said)
+        self.assertNotIn("read_back", said)
 
     def test_the_passport_says_the_same(self) -> None:
         for shift, state in ((-1, SectionState.NONE), (0, SectionState.MISSING), (1, SectionState.MISSING)):
@@ -229,7 +286,9 @@ class StoredTest(OrderCase):
                 events = self.stored(shift)
                 helper = next(event.run_id for event in events if event.run_id != events[0].run_id)
                 made = passport.finalize(events, helper)
-                self.assertIs(next(s for s in made.sections if s.name is SectionName.ACTIONS).state, state)
+                actions = next(s for s in made.sections if s.name is SectionName.ACTIONS)
+                self.assertIs(actions.state, state)
+                self.assertEqual(any("same millisecond" in text for text in actions.missing), shift == 0)
 
     def test_a_look_before_the_run_in_the_millisecond_of_a_call(self) -> None:
         """Only that look can tell that the old refund is older, for a tool without a key."""
@@ -301,6 +360,33 @@ class RetryTest(OrderCase):
         helper = max(event.at_ms or 0 for event in events if event.run_id != run.id)
         after = [event for event in events if event.run_id == run.id and isinstance(event.body, ToolCall)]
         self.assertGreater(after[0].at_ms or 0, helper)
+
+    def test_the_end_of_a_sub_agent_holds_up_no_other_task(self) -> None:
+        """The real clock counts here only how often the other task ran, and not how fast."""
+        armor = self.make()
+        turns = 0
+
+        async def other() -> None:
+            nonlocal turns
+            while True:
+                turns += 1
+                await asyncio.sleep(0)
+
+        async def whole() -> None:
+            async with armor.run():
+                async with armor.run():
+                    pass
+                task = asyncio.create_task(other())
+                with mock.patch("plotarmor.runtime.runs.time.sleep", side_effect=AssertionError("blocks the loop")):
+                    async with armor.run():
+                        pass
+                    during = turns
+                    with armor.run():
+                        pass
+                task.cancel()
+            self.assertGreater(during, 1)
+
+        asyncio.run(whole())
 
     def test_in_a_tie_the_lost_call_came_first(self) -> None:
         """The clock stands still, so nobody can tell. The second one is then held to be a repeat, and it has

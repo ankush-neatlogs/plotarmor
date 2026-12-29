@@ -478,7 +478,8 @@ _REFUSED = {
     Decision.REFUSE_UNCERTAIN: "It may have been done already, and nothing could tell.",
     Decision.REFUSE_DONE: "It was already done, and the first answer could not be given again.",
 }
-_COSTS_EFFECTS = (GapKind.NOT_ENDED, GapKind.INCOMPLETE, GapKind.UNDECLARED, GapKind.NO_READ_BACK, GapKind.NOT_READ)
+_COSTS_EFFECTS = (GapKind.NOT_ENDED, GapKind.INCOMPLETE, GapKind.UNDECLARED, GapKind.NO_READ_BACK,
+                  GapKind.SAME_MOMENT, GapKind.NOT_READ)  # fmt: skip
 _COSTS_TOOL = (GapKind.UNDECLARED, GapKind.TWO_DEFINITIONS, GapKind.UNTYPED, GapKind.NOT_STORED)
 
 
@@ -526,6 +527,11 @@ _GAPS: dict[GapKind, Any] = {
         "",
     ),
     GapKind.NO_READ_BACK: _no_read_back,
+    GapKind.SAME_MOMENT: lambda context, gap: (
+        f"The records of {gap.tool} were read in the same millisecond in which a sub-agent called it, so nobody knows "
+        "which came first. A run that was recorded since 29 December 2026 says so itself.",
+        "Record the run again.",
+    ),
     GapKind.NOT_READ: lambda context, gap: (
         f"The records of {gap.tool} could not be read, or an older one may be counted as new.",
         f"If the log has a warning about the read_back of {gap.tool}, repair that. If older records exist, "

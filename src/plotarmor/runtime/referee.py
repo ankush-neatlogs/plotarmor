@@ -103,6 +103,7 @@ class GapKind(StrEnum):
     UNTYPED = "untyped"  # `names` are arguments without one JSON type
     NOT_STORED = "not_stored"  # `names` are arguments or results that a check needs
     NO_READ_BACK = "no_read_back"  # the tool writes, and nothing can list what it wrote
+    SAME_MOMENT = "same_moment"  # a call has the millisecond of the reading, and nothing else tells the order
     NOT_READ = "not_read"  # it can, but no reading after the last call is on record
 
 
@@ -132,7 +133,11 @@ def find_gaps(events: Iterable[Event]) -> tuple[Gap, ...]:
         if tool.side_effect is SideEffectKind.UNKNOWN:
             out.append(Gap(GapKind.UNDECLARED, name))
         elif tool.writes and name not in read:
-            out.append(Gap(GapKind.NO_READ_BACK if tool.read_back is None else GapKind.NOT_READ, name))
+            readings = [e for e in calls.root if isinstance(e.body, EffectsRead) and name in e.body.tools]
+            if any(calls.called_in_the_moment_of(name, event) for event in readings):
+                out.append(Gap(GapKind.SAME_MOMENT, name))
+            else:
+                out.append(Gap(GapKind.NO_READ_BACK if tool.read_back is None else GapKind.NOT_READ, name))
         untyped = tuple(argument for argument, kind in _types(tool).items() if kind is None)
         if untyped:
             out.append(Gap(GapKind.UNTYPED, name, untyped))
