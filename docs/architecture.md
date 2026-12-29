@@ -12,6 +12,7 @@ PlotArmor sits between an agent and its tools. It records what happens as events
 | `plotarmor verify` and `plotarmor drift`: a certificate, and production runs held against it | Works, for a directory and an event file on this machine. [certificates.md](certificates.md) |
 | Assessing a production window with `assess_production`, and sampling runs for receipts | Python functions only. No command and no schedule runs them |
 | Adapters for LangGraph, OpenAI Agents and Anthropic. Import of traces and logs | Works. [frameworks.md](frameworks.md), [importing.md](importing.md) |
+| The TypeScript client in `sdk/typescript/` | It records only: Python reads the record and gives the verdict. No guard mode and no faults |
 | A proxy in front of an MCP server | Works, over stdio. Not over HTTP. [mcp.md](mcp.md) |
 | The service: one memory of writes and one store of runs for many machines, in Postgres, with a key for each project | Works, with a part of the API and without a worker. [service.md](service.md), [storage.md](storage.md) |
 | Logs, trace spans and metrics of the service | Works. [observability.md](observability.md) |
@@ -355,7 +356,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
 | `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
 
-Outside: `web/` (UI lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
+Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
 
 ### Turning events into the referee's `Run`
 
@@ -530,7 +531,7 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 
 | Topic | Decision |
 |---|---|
-| Location and boundaries | One repository, one Python package, with `web/` beside it, and later `sdk/typescript/`. No code is shared with other Neatlogs repositories |
+| Location and boundaries | One repository, one Python package, with `web/` and `sdk/typescript/` beside it. No code is shared with other Neatlogs repositories |
 | Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. An added field is left out while unused, so older hashes stay valid. Hashes and signatures use RFC 8785, and [schemas/README.md](../schemas/README.md) lists what only Python checks. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
 | Fixtures | `tests/contracts/` for records, `scenarios/` for the benchmark, `examples/` for users. Synthetic only |
 | Dependencies | None in the core. Extras: `sign`, `service`, `langgraph`, `openai-agents` and `anthropic`. The lane that adds one owns its upgrades. Lock files are committed |
