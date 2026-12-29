@@ -124,13 +124,14 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 
 | What is left | Meaning | Next |
 |---|---|---|
+| Nothing, and the tool had answered about something else | Unknown, however late | Refuse as uncertain. Only an effect or a person can settle it |
 | Nothing, read at or after `settles_at_ms` | It did not happen | `retry`, then make the write. If `retry` returns None, ask `claim` again |
 | Nothing, read earlier | Too early to say | Wait until `settles_at_ms` and start again |
 | Nothing of ours, but something else, such as a partial write | Unknown | Refuse as uncertain |
 | Ours, and a rival is still running | Too early to say: its answer will name its effect | Wait until it ends and start again |
 | More of ours than there are rivals | It happened | `finish(DONE, read_back)`, and return the effect's `result`. If it has none, refuse as done |
 | Ours, and this or an open rival is not past its settle time | Too early to say | Wait until all are and start again |
-| Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them |
+| Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them. One whose tool answered about something else cannot be made again: if there are not more effects than such rivals, this is unknown. In its own action it is resolved first |
 | Anything else | Unknown | Refuse as uncertain |
 
 - If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
@@ -147,6 +148,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 | The tool | State | Note |
 |---|---|---|
 | Returns a value that matches its output schema and has its `effect_id_field`, as far as it declares them | `done`, by response | The result is stored for a replay, without the fields in `redact`. A result with such a field is refused as done, not returned in part |
+| Returns an object with an identity field that is not clearly that of the call | `uncertain` | Something was done, and nobody knows what. `settles_at_ms` gets `NEVER_MS` added: the time from which "not found" means "did not happen" never comes. It goes away when a person settles the write. [shield.md](shield.md#an-answer-about-something-else) says what is clearly the same |
 | Returns something else, such as an error text | `uncertain` | A strange answer is no proof of a write. A schema with a keyword that PlotArmor cannot check proves nothing either |
 | Raises a code that `errors` marks `no_effect` | `failed` | A later call may run it |
 | Raises anything else, times out or is cancelled | `uncertain` | The agent gets the error as it is. `settles_at_ms` becomes now + `settle_ms`, but never earlier than the claim said: the target system does not know that the agent gave up, and may go on until `timeout_ms` |

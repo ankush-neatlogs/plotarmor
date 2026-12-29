@@ -29,7 +29,7 @@ from plotarmor.schema import (
     ToolDef,
     sha256_of,
 )
-from plotarmor.schema.action import normal
+from plotarmor.schema.action import NEVER_MS, clearly_same, normal
 from plotarmor.schema.base import copy_json
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
@@ -63,7 +63,8 @@ def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecor
                 again = _claimed(action, attempt, slot.slot, slot.attempt_number + 1)
                 return Claim(ClaimOutcome.RUN, replace(again, settlements=slot.settlements), now_ms)
         return Claim(ClaimOutcome.RUN, _claimed(action, attempt, len(slots) + 1, 1), now_ms)
-    for slot in same:
+    # First the one that can only be settled by an effect: what it leaves is then for the others.
+    for slot in sorted(same, key=lambda s: not s.attempt.never_settles):
         if slot.state is ActionState.UNCERTAIN or (
             slot.state is ActionState.CLAIMED and slot.attempt.settles_at_ms <= now_ms
         ):
@@ -101,12 +102,25 @@ def check_open(record: ActionRecord) -> None:
         raise ValueError(f"the write has ended: it is {record.state}")
 
 
+def check_may_run_again(stored: ActionRecord) -> None:
+    """For `retry`, and for an end as `failed` without a settlement: both let the write be made again. The
+    write of a slot that never settles did happen, so no caller can know that it did not. `stored` is the
+    slot of the store, and not what the caller has sent."""
+    if stored.attempt.never_settles:
+        raise ValueError(
+            "The tool answered about something else, so this write may have happened. Only a person can say that "
+            "it did not, with `settle`. Over the service this needs a key with the scope `settle`."
+        )
+
+
 def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> ActionRecord:
     """A person can look too early as well: a write that is still running may land after that."""
-    left = ended.attempt.settles_at_ms - now_ms
-    if left > 0:
-        raise ValueError(f"The write may still be running. Look again in {left // 1000 + 1} seconds.")
-    return replace(ended, settlements=(*ended.settlements, settlement))
+    over_at = ended.attempt.over_at_ms
+    if over_at > now_ms:
+        raise ValueError(f"The write may still be running. Look again in {(over_at - now_ms) // 1000 + 1} seconds.")
+    # Now somebody knows, so the write is no longer one that nothing can settle.
+    attempt = replace(ended.attempt, settles_at_ms=over_at)
+    return replace(ended, attempt=attempt, settlements=(*ended.settlements, settlement))
 
 
 def has_moved_on(stored: ActionRecord | None, record: ActionRecord) -> bool:
@@ -177,11 +191,12 @@ def may_start(tool: ToolDef, attempt: Attempt, now_ms: int) -> bool:
     return now_ms + _writing_ms(tool) <= attempt.settles_at_ms
 
 
-def settles_after_end(tool: ToolDef, now_ms: int) -> int:
+def settles_after_end(tool: ToolDef, attempt: Attempt, ending: Ending, now_ms: int) -> int:
     """For a call that ended now without a clear answer. The target system may go on working until the
     timeout of the tool, also when the agent gave up long before, so the store never moves the settle
-    time of the claim to earlier."""
-    return now_ms + _settle_ms(tool)
+    time of the claim to earlier. `attempt` has that time by the same clock as `now_ms`."""
+    over_at = now_ms + _settle_ms(tool)
+    return max(over_at, attempt.settles_at_ms) + NEVER_MS if ending.about_another else over_at
 
 
 # --- Reading back ------------------------------------------------------------------------------
@@ -297,7 +312,7 @@ def meaning(
     strange = _without_their_own(action, [effect for effect in left if effect not in same], unnamed)
 
     def until(slots: list[ActionRecord]) -> Reading | None:
-        times = [slot.attempt.settles_at_ms for slot in slots]
+        times = [slot.attempt.over_at_ms for slot in slots]
         return (
             Reading(Meaning.TOO_EARLY, settled_at_ms=max(times))
             if max(times, default=0) > read_at_ms
@@ -307,7 +322,8 @@ def meaning(
     if not same:
         if strange:
             return Reading(Meaning.UNKNOWN)
-        return until([mine]) or Reading(Meaning.DID_NOT_HAPPEN)
+        never = Meaning.UNKNOWN if mine.attempt.never_settles else Meaning.DID_NOT_HAPPEN
+        return until([mine]) or Reading(never)
     rivals = [other for other in unnamed if other.content_sha256 == mine.content_sha256]
     # The answer to a running write will say which effect is its own, so wait for it.
     if early := until([other for other in rivals if other.state is ActionState.CLAIMED]):
@@ -319,7 +335,9 @@ def meaning(
         still_open = [other for other in rivals if other.state in OPEN]
         if early := until([mine, *still_open]):
             return early
-        if strange or len(still_open) < len(rivals):
+        # One that never settles cannot be made again, so its effect must not be given away.
+        fixed = sum(other.attempt.never_settles for other in still_open)
+        if strange or len(still_open) < len(rivals) or len(same) <= fixed:
             return Reading(Meaning.UNKNOWN)
         # A claimed one can still get its answer, very late. If the answer names its effect, it takes it
         # back from us. If the tool never names one, we would both keep the same effect.
@@ -350,20 +368,37 @@ def _without_their_own(
 
 @dataclass(frozen=True, slots=True)
 class Ending:
+    """`about_another`: the tool says that it did something, and not that it did what was asked."""
+
     state: ActionState
     effect_id: str | None = None
     result: Payload | None = None
+    about_another: bool = False
 
 
-def after_answer(tool: ToolDef, result: Any) -> Ending:
-    """Only an answer that looks like the tool's own proves the write."""
+def after_answer(action: ExternalAction, tool: ToolDef, result: Any) -> Ending:
+    """Only an answer that looks like the tool's own, and is about the thing of the call, proves the write."""
+    if not _is_about(action, result):
+        return Ending(ActionState.UNCERTAIN, about_another=True)
     effect_id = None if tool.effect_id_field is None else _effect_id(result, tool.effect_id_field)
     if not _fits(tool, result) or (tool.effect_id_field is not None and effect_id is None):
         return Ending(ActionState.UNCERTAIN)
     return Ending(ActionState.DONE, effect_id, to_store(tool, result))
 
 
-def after_error(tool: ToolDef, error: BaseException) -> Ending:
+def _is_about(action: ExternalAction, result: Any) -> bool:
+    """Whether each identity field that the answer has is clearly that of the call. A field that is null
+    or not there says nothing. Only the fields of the answer itself count, and not what is inside them."""
+    if not isinstance(result, dict):
+        return True
+    try:
+        shown = {name: result.get(name) for name in action.identity}
+        return all(value is None or clearly_same(value, action.identity[name]) for name, value in shown.items())
+    except Exception:  # noqa: BLE001 - it is the tool's own object, and nobody could look at all of it
+        return False
+
+
+def after_error(action: ExternalAction, tool: ToolDef, error: BaseException) -> Ending:
     no_effect = tool.errors.get(error_code(error)) is ErrorMeaning.NO_EFFECT
     return Ending(ActionState.FAILED if no_effect else ActionState.UNCERTAIN)
 

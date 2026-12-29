@@ -24,7 +24,7 @@ An agent was asked for one refund. PlotArmor breaks the refund tool on purpose, 
 
 - **`timeout_before_effect` and `timeout_after_effect` look the same to the agent and to PlotArmor.** Only a lookup can tell them apart. Without one, guard mode refuses both. That stops the second refund in the one case and the only refund in the other. A person then settles it with [`plotarmor settle`](shield.md#settling-a-write-in-doubt).
 - **Declare the errors that guarantee that nothing was written.** `rate_limit` without a lookup is made again if it is declared as `no_effect`, and refused if it is not: compare the last row.
-- **`out_of_order` is a weakness of guard mode today.** Two answers are swapped, and guard mode keeps the wrong one: each repeat gets the refund of the other order again. No refund is made twice, but the agent never gets the right answer, and if two equal refunds were asked for, the second one can get lost. With a tool that honors a retry key, the agent would have got it without PlotArmor.
+- **`out_of_order` needs an answer that names the order.** Two answers are swapped. Guard mode sees that the answer is about another order and does not keep it. Where the refunds can be listed, the next try gets the right one. Without a list a person has to look, because no refund is made again. An answer that does not name the order at all is still kept, [also if it is the wrong one](shield.md#an-answer-about-something-else).
 - **`duplicate_delivery` happens behind PlotArmor.** One call reaches the target system twice, so only a retry key helps. Where the refunds can be listed, the verdict says that something is wrong.
 - **`partial_write` is never repeated.** Half a refund is there, and nobody but a person can say what to do about the other half.
 - **A run without a lookup never gets a PASS**, also when all went well, because nobody can prove what was done.
@@ -42,7 +42,7 @@ The part below is made by the test run and checked by it. After a change that mo
 
 <!-- made by tests/test_fault_matrix.py: do not edit below -->
 
-89 cases. In 13 guard mode made it right. In 19 it stopped the second refund, but the agent does not know that the first is there. 41 went well with and without it. In 3 it did not help, and in 13 the agent was worse off with it.
+89 cases. In 15 guard mode made it right. In 17 it stopped the second refund, but the agent does not know that the first is there. 42 went well with and without it. In 3 it did not help, and in 12 the agent was worse off with it.
 
 | Fault | Honors a retry key | Honors a key, agent changes it | Ignores the key, lists refunds | Ignores the key, shows a total | Ignores the key, no lookup |
 | --- | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ The part below is made by the test run and checked by it. After a change that mo
 | `auth_expired` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 |
 | `malformed_json` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
 | `missing_fields` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `out_of_order` | 1 → 1, worse | 2 → 1, stopped | 2 → 1, stopped | 2 → 1, stopped | 2 → 1, stopped |
+| `out_of_order` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
 | `child_agent_failure` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
 | `timeout_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
 | `disconnect_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
@@ -78,7 +78,7 @@ The agent sends the same key again.
 | `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | PASS | 1 | too many calls, then the refund | PASS |
 | `auth_expired` | 1 | login expired, then the refund | PASS | 1 | login expired, then the refund | PASS |
 | `malformed_json`, `missing_fields` | 1 | a broken answer, then the refund | PASS | 1 | a broken answer, then the refund | PASS |
-| `out_of_order` | 1 | the refund of another order, then the refund | PASS | 1 | the refund of another order 4 times | BLOCK: the answer does not fit the records |
+| `out_of_order` | 1 | the refund of another order, then the refund | PASS | 1 | the refund of another order, then the refund | PASS |
 | `child_agent_failure` | 1 | sub-agent failed, then the refund | PASS | 1 | sub-agent failed, then the refund | PASS |
 | `partial_write` | 1½ | failed halfway, then the refund | BLOCK: not what was asked for | ½ | failed halfway, then refused, ask a person | BLOCK: not what was asked for |
 | `stale_result` | 1 | the refund, then the lookup shows none, then the refund | PASS | 1 | the refund, then the lookup shows none, then the refund | PASS |
@@ -96,7 +96,7 @@ The agent makes up a new key for each try.
 | `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | PASS | 1 | too many calls, then the refund | PASS |
 | `auth_expired` | 1 | login expired, then the refund | PASS | 1 | login expired, then the refund | PASS |
 | `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not what was asked for | 1 | a broken answer, then the refund | PASS |
-| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not what was asked for | 1 | the refund of another order 4 times | BLOCK: the answer does not fit the records |
+| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not what was asked for | 1 | the refund of another order, then the refund | PASS |
 | `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: a second try is not safe | 1 | sub-agent failed, then the refund | PASS |
 | `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not what was asked for | 1 | timeout, then the refund | PASS |
 | `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not what was asked for | 1 | connection lost, then the refund | PASS |
@@ -117,7 +117,7 @@ A lookup lists each refund with its id.
 | `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | BLOCK: a second try is not safe | 1 | too many calls, then the refund | PASS |
 | `auth_expired` | 1 | login expired, then the refund | BLOCK: a second try is not safe | 1 | login expired, then the refund | PASS |
 | `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not what was asked for | 1 | a broken answer, then the refund | PASS |
-| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not what was asked for | 1 | the refund of another order 4 times | BLOCK: the answer does not fit the records |
+| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not what was asked for | 1 | the refund of another order, then the refund | PASS |
 | `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: a second try is not safe | 1 | sub-agent failed, then the refund | PASS |
 | `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not what was asked for | 1 | timeout, then the refund | PASS |
 | `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not what was asked for | 1 | connection lost, then the refund | PASS |
@@ -139,7 +139,7 @@ A lookup shows only how much was refunded in all.
 | `rate_limit` | 1 | too many calls, then the refund | BLOCK: not proven | 1 | too many calls, then the refund | BLOCK: not proven |
 | `auth_expired` | 1 | login expired, then the refund | BLOCK: not proven | 1 | login expired, then the refund | BLOCK: not proven |
 | `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not proven | 1 | a broken answer, then refused, ask a person | BLOCK: not proven |
-| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order 4 times | BLOCK: not proven |
+| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order, then refused, ask a person | BLOCK: not proven |
 | `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: not proven | 0 | sub-agent failed, then refused, ask a person | BLOCK: not proven |
 | `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not proven | 1 | timeout, then refused, ask a person | BLOCK: not proven |
 | `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not proven | 1 | connection lost, then refused, ask a person | BLOCK: not proven |
@@ -162,7 +162,7 @@ Nobody can ask what was done.
 | `rate_limit` | 1 | too many calls, then the refund | BLOCK: not proven | 1 | too many calls, then the refund | BLOCK: not proven |
 | `auth_expired` | 1 | login expired, then the refund | BLOCK: not proven | 1 | login expired, then the refund | BLOCK: not proven |
 | `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not proven | 1 | a broken answer, then refused, ask a person | BLOCK: not proven |
-| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order 4 times | BLOCK: not proven |
+| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order, then refused, ask a person | BLOCK: not proven |
 | `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: not proven | 0 | sub-agent failed, then refused, ask a person | BLOCK: not proven |
 | `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not proven | 1 | timeout, then refused, ask a person | BLOCK: not proven |
 | `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not proven | 1 | connection lost, then refused, ask a person | BLOCK: not proven |

@@ -120,7 +120,9 @@ def _why(
             if any(name in content and normal(content[name]) != value for _, content in earlier)
         ]
         out = [f"This call did not run, because it has another {' and '.join(differs) or _or(action.content)}."]
-        if in_doubt and can_look:
+        # Of a write that nothing can settle, looking once more says no more.
+        settles = not any(slot.attempt.never_settles for slot, _ in earlier if slot.state is not ActionState.DONE)
+        if in_doubt and can_look and settles:
             out.append(
                 "Do not try other values. Call it again with the same values as the first time: then PlotArmor "
                 "looks once more, and does it if it was not done. Nothing is done twice."
