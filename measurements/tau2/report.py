@@ -42,6 +42,7 @@ class Plan:
     guard_commit: str = ""
     agent_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
     customer_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
+    limits: Mapping[str, int] = field(default_factory=dict)  # of one conversation, by the benchmark's name
     title: str | None = None  # of a plan whose runs recorded the PlotArmor of both sides
 
     @property
@@ -68,6 +69,7 @@ def committed(agent_llm: str, commits: Iterable[Any]) -> Plan:
         guard_commit=found.commits[0],
         agent_args=found.own["agent_args"],
         customer_args=ours["customer_args"],
+        limits={name: ours[name] for name in ("max_steps", "max_errors")},
         title=None if found.first else found.title,
     )
 
@@ -170,6 +172,8 @@ def _pairs(
         for who, planned in (("agent_info", plan.agent_args), ("user_info", plan.customer_args)):
             if json.dumps(info[who]["llm_args"], sort_keys=True) != json.dumps(planned, sort_keys=True):
                 raise ValueError(f"the model settings in {who} are not those of the plan: {info[who]['llm_args']}")
+        if any(info[name] != value for name, value in plan.limits.items()):
+            raise ValueError("other limits for a conversation than in the plan")
         if plan.title:
             _check_start(before, plan, guard=False)
             _check_start(after, plan, guard=True)

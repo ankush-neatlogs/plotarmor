@@ -4,6 +4,7 @@
     OPENROUTER_API_KEY=... python measurements/saferetry/run.py --repo CHECKOUT [--guard] \\
         --model deepseek-1214 --cap-usd 20 --out FOLDER/guard.jsonl [any other option of their run.py]
     python measurements/saferetry/run.py --repo CHECKOUT --table FILE...
+    python measurements/saferetry/run.py --repo CHECKOUT --compare RAW GUARD
     python measurements/saferetry/run.py --repo CHECKOUT [--guard] --recorded FILE AGENT
 
 Use the Python of the benchmark's environment. Without `--guard` this is their `run.py` and nothing else.
@@ -30,7 +31,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from a
 
 from measurements import checkout  # noqa: E402
 from measurements.responses_bridge import exact_price  # noqa: E402
-from measurements.saferetry import gate, recorded  # noqa: E402
+from measurements.saferetry import gate, recorded, report  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
 
@@ -40,6 +41,9 @@ def main() -> int:
     parser.add_argument("--repo", required=True, type=Path, help="a checkout of the benchmark")
     parser.add_argument("--guard", action="store_true", help="put PlotArmor in guard mode in front of the tools")
     parser.add_argument("--table", nargs="+", type=Path, metavar="FILE", help="show the labels of finished runs")
+    parser.add_argument(
+        "--compare", nargs=2, type=Path, metavar=("RAW", "GUARD"), help="compare the finished runs of a committed plan"
+    )
     parser.add_argument(
         "--recorded", nargs=2, metavar=("FILE", "AGENT"), help="play recorded conversations again, without a model"
     )
@@ -54,20 +58,30 @@ def main() -> int:
     if ours.table:
         print(table(ours.table))
         return 0
+    if ours.compare:
+        result = report.compare(*ours.compare)
+        print(result)
+        return int(result.startswith("NOT COMPARED"))
     file = None if ours.recorded else out_file(theirs, ours.repo)
     run = load(ours.repo)
-    which = product() if ours.guard else {}
+    here = product()
+    which = here if ours.guard else {}
     if ours.guard:
         put_in_front(run, which)
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
-    if file and (ours.guard or ours.model):
-        _keep_apart(file, which)
-    if file and ours.model:
-        return gate.run(ours.model, ours.cap_usd, ours.ledger, file, theirs, lambda: int(run.main()))
+    assert file is not None
+    _keep_apart(file, which)
+
+    def begin() -> int:
+        _note(file, {**here, "guard": ours.guard})
+        return int(run.main())
+
+    if ours.model:
+        return gate.run(ours.model, ours.cap_usd, ours.ledger, file, theirs, begin)
     sys.argv = ["run.py", *theirs]
-    return int(run.main())
+    return begin()
 
 
 def load(repo: Path) -> Any:
@@ -156,6 +170,20 @@ def _keep_apart(file: Path, which: dict[str, Any]) -> None:
                     raise SystemExit(
                         f"saferetry: {file} holds runs of another PlotArmor, or does not say of which. Take another file"
                     )
+
+
+def _note(file: Path, about: dict[str, Any]) -> None:
+    """Both sides say which PlotArmor started them. The side without it has no other place for this, and nobody
+    can add it later."""
+    note = report.started(file)
+    if note.exists():
+        if json.loads(note.read_text(encoding="utf-8")) != about:
+            raise SystemExit(f"saferetry: {file} was started by another PlotArmor. Take another file")
+    elif file.exists() and file.stat().st_size:
+        raise SystemExit(f"saferetry: {file} does not say which PlotArmor started it. Take another file")
+    else:
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(json.dumps(about), encoding="utf-8")
 
 
 def product() -> dict[str, Any]:

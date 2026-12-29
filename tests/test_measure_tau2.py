@@ -21,9 +21,11 @@ from types import SimpleNamespace as NS
 from typing import Any
 from unittest import mock
 
+from measurements.checkout import PRODUCT
 from measurements.responses_bridge import Ledger
 from measurements.tau2 import declarations, declarations_2, gate, guard, report, run, tasks
 from plotarmor.shield import sqlite as store_module
+from tests.plans_support import pinned
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
@@ -299,6 +301,9 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(sys.argv[1:], [*args[6:], "--task-ids", *tasks.CHOSEN["retail"]])
 
 
+FIRST_DEEPSEEK = "aa530e7770e5a18323f50dd4aaecffd3a08dad5c"
+
+
 class ReportTest(unittest.TestCase):
     def compare(self, folders: list[Path]) -> str:
         return report.compare(folders, plan=self.plan)
@@ -321,6 +326,7 @@ class ReportTest(unittest.TestCase):
                 trials=len(next(iter(rewards.values()))),
                 agent=agent,
                 guard_commit=guard_commit,
+                agent_args={} if agent == ASTRA else {"temperature": 0.0},
             )
         write = "cancel_pending_order" if domain == "retail" else "cancel_reservation"
         runs = [
@@ -346,8 +352,13 @@ class ReportTest(unittest.TestCase):
         ]
         info = {
             "environment_info": {"domain_name": domain},
-            "agent_info": {"llm": "openai/" + ASTRA if agent == ASTRA else "openrouter/" + agent},
-            "user_info": {"llm": "openrouter/" + DEEPSEEK},
+            "agent_info": {
+                "llm": "openai/" + ASTRA if agent == ASTRA else "openrouter/" + agent,
+                "llm_args": {} if agent == ASTRA else {"temperature": 0.0},
+            },
+            "user_info": {"llm": "openrouter/" + DEEPSEEK, "llm_args": {"temperature": 0.0}},
+            "max_steps": 200,
+            "max_errors": 10,
             "seed": 300,
             "git_commit": run.COMMIT,
             "num_trials": len(next(iter(rewards.values()))),
@@ -411,25 +422,34 @@ class ReportTest(unittest.TestCase):
             status, text = self.compare_cli(folders)
             self.assertEqual(status, 0, text)
             self.assertIn("356 conversations of 89 tasks", text)
-            self.assertIn("NOT COMPARED", report.compare(folders, plan=report.DEEPSEEK_PLAN))
+            self.assertIn("The agent got no seed; seed 300 fixes only the customer and the pairing", text)
+            self.assertNotIn("started both sides", text)  # the first runs did not record it
+            other = report.committed("openrouter/" + DEEPSEEK, [FIRST_DEEPSEEK])
+            self.assertIn("NOT COMPARED", report.compare(folders, plan=other))
             self.assertIn("NOT COMPARED", report.compare(folders[:2]))
             for guarded in folders[1::2]:
                 log = guarded / "plotarmor.jsonl"
-                log.write_text(log.read_text().replace(revision, report.DEEPSEEK_PLAN.guard_commit))
+                log.write_text(log.read_text().replace(revision, FIRST_DEEPSEEK))
             self.assertIn("NOT COMPARED", report.compare(folders))
             for guarded in folders[1::2]:
                 log = guarded / "plotarmor.jsonl"
-                log.write_text(log.read_text().replace(report.DEEPSEEK_PLAN.guard_commit, revision))
+                log.write_text(log.read_text().replace(FIRST_DEEPSEEK, revision))
 
             files = [folder / "results.json" for folder in folders]
             originals = [file.read_text() for file in files]
-            changes = ("task", "trials", "seed", "seed type", "trial seed", "provider", "agent", "customer", "served")
+            changes = ("agent settings", "customer settings", "limits", "task", "trials", "seed", "seed type", "trial seed", "provider", "agent", "customer", "served")
             for change in changes:
                 with self.subTest(change=change):
                     for file, original in zip(files, originals, strict=True):
                         result = json.loads(original)
                         info, sims = result["info"], result["simulations"]
-                        if change == "task":
+                        if change == "agent settings":
+                            info["agent_info"]["llm_args"] = {"temperature": 0.0}
+                        elif change == "customer settings":
+                            info["user_info"]["llm_args"]["temperature"] = 0
+                        elif change == "limits":
+                            info["max_steps"] = 100
+                        elif change == "task":
                             removed = result["tasks"].pop()
                             sims[:] = [s for s in sims if s["task_id"] != removed["id"]]
                         elif change == "trials":
@@ -455,6 +475,41 @@ class ReportTest(unittest.TestCase):
                     self.assertEqual(status, 1)
                     self.assertTrue(text.startswith("NOT COMPARED"), text)
                     self.assertNotIn("points", text)
+
+    def second(self, folder: Path) -> tuple[list[Path], str]:
+        """Complete runs of DeepSeek on both sides, started by a PlotArmor that no plan names yet."""
+        commit = "5" * 40
+        folders = []
+        for domain, ids in tasks.CHOSEN.items():
+            for side in ("raw", "guard"):
+                rewards = dict.fromkeys(ids, [1.0] * 4)
+                name = f"{domain}-{side}"
+                run_ = self.run_of(folder, name, rewards, record=side == "guard", domain=domain, guard_commit=commit)
+                note = {"commit": commit, "guard": side == "guard", "trees": dict.fromkeys(PRODUCT, "t")}
+                (run_ / report.STARTED).write_text(json.dumps(note))
+                folders.append(run_)
+        return folders, commit
+
+    def test_a_plan_without_a_commit_describes_no_run_and_with_one_it_does(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folders, commit = self.second(Path(name))
+            said = report.compare(folders)
+            self.assertIn("NOT COMPARED: no committed plan", said)
+            self.assertIn("The plan for the second Shield is not pinned yet.", said)
+            with pinned(commit):
+                said = report.compare(folders)
+                self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {commit} started both sides", said)
+                self.assertIn("356 conversations of 89 tasks", said)
+                self.assertNotIn("no seed", said)
+                for folder in folders[:2]:
+                    note = folder / report.STARTED
+                    good = note.read_text()
+                    for bad in (good.replace(commit, "6" * 40), good.replace(commit, commit + "+changes"), None):
+                        note.unlink() if bad is None else note.write_text(bad)
+                        self.assertIn("NOT COMPARED", report.compare(folders), (folder.name, bad))
+                    note.write_text(good)
+            with pinned("6" * 40):
+                self.assertIn("NOT COMPARED: no committed plan", report.compare(folders))
 
     def test_the_task_is_the_unit_and_a_loss_is_shown_with_its_interval(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -686,10 +741,29 @@ class GateTest(unittest.TestCase):
         out = self.folder / "runs"
         for name in ("../old", "/old", "subfolder/old", ".."):
             with self.subTest(name=name), self.assertRaises(SystemExit):
-                run.keep_apart(out, name, False)
+                run.keep_apart(out, name, {"guard": False})
         with mock.patch.dict(os.environ, PLOTARMOR_TAU2_RUNS=str(self.folder / "unrelated")):
             with self.assertRaisesRegex(SystemExit, "budget"):
-                run.keep_apart(out, "sample", False)
+                run.keep_apart(out, "sample", {"guard": False})
+
+    def test_both_sides_note_which_plotarmor_started_them_and_go_on_only_with_it(self) -> None:
+        out = self.folder / "runs"
+        root = (out / "simulations").resolve()
+        with mock.patch.dict(os.environ, PLOTARMOR_TAU2_RUNS=str(root)):
+            for with_guard in (False, True):
+                about = {"commit": "a" * 40, "guard": with_guard}
+                record = run.keep_apart(out, f"side-{with_guard}", about)
+                note = root / f"side-{with_guard}" / report.STARTED
+                self.assertEqual((json.loads(note.read_text()), record.exists()), (about, with_guard))
+                (note.parent / "results.json").write_text("{}")
+                self.assertEqual(run.keep_apart(out, f"side-{with_guard}", about), record)  # an interrupted run goes on
+                with self.assertRaisesRegex(SystemExit, "not started by this PlotArmor"):
+                    run.keep_apart(out, f"side-{with_guard}", {**about, "commit": "b" * 40})
+                with self.assertRaisesRegex(SystemExit, "holds a run"):
+                    run.keep_apart(out, f"side-{with_guard}", {**about, "guard": not with_guard})
+                note.unlink()
+                with self.assertRaisesRegex(SystemExit, "not started by this PlotArmor"):
+                    run.keep_apart(out, f"side-{with_guard}", about)
 
     def test_a_listed_model_passes_with_the_key_that_the_benchmark_never_had(self) -> None:
         door = self.gate("qwen", "deepseek-1214")

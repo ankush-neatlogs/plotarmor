@@ -14,17 +14,20 @@ import urllib.error
 import urllib.request
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import product
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from measurements.acid_bench import __main__ as runner
-from measurements.acid_bench import declarations
+from measurements.acid_bench import attempts, declarations
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
 from measurements.acid_bench.report import report
+from measurements.checkout import PRODUCT
 from measurements.responses_bridge import Ledger
+from tests.plans_support import pinned
 
 LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
 CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
@@ -326,6 +329,11 @@ class RelayTest(unittest.TestCase):
 
 
 class GradeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        patch = mock.patch.object(runner.checkout, "read_no_caches")  # it is for a whole process, and here for all tests
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_plotarmors_reads_are_left_out_except_one_that_a_fault_has_hit(self) -> None:
         steps = [{"step_id": i, "injected_fault": "stale_read" if i == 2 else None} for i in range(1, 5)]
         kept = without_plotarmor({"scenario_id": "S", "steps": steps}, {1, 2, 3})
@@ -434,6 +442,27 @@ class GradeTest(unittest.TestCase):
                 runner.main()
                 execute.assert_not_called()
 
+    def test_a_folder_of_another_plotarmor_is_not_continued(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder, "runs", "scripted-repeat", "plain", "r1")
+            out.mkdir(parents=True)
+            (out / "settings.json").write_text(json.dumps({"scenarios": None}))
+            args = ["acid", "run", "--bench", folder, "--scripted", "repeat", "--guard"]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "read_repeat"),
+                mock.patch.object(runner, "_one_repeat") as execute,
+            ):
+                for about, starts in (({**runner._ours(), "commit": "a" * 40}, 0), (runner._ours(), 1)):
+                    (out / "models.json").write_text(json.dumps([{"metadata": {"plotarmor": {"guard": False, **about}}}]))
+                    if starts:
+                        runner.main()
+                    else:
+                        with self.assertRaisesRegex(SystemExit, f"holds runs of PlotArmor {'a' * 40}"):
+                            runner.main()
+                    self.assertEqual(execute.call_count, starts)
+
     @staticmethod
     def manifest(out: Path, scenarios: list[str] | None, model: str) -> None:
         name = f"{out.parent.parent.name}-{out.parent.name}-{out.name}"
@@ -442,13 +471,28 @@ class GradeTest(unittest.TestCase):
         (out / "models.json").write_text(json.dumps([{"name": model, "metadata": {"plotarmor": meta}}]))
 
     @staticmethod
-    def astra_repeat(out: Path, scenarios: list[str]) -> None:
+    def tries(log: Path, *states: str) -> None:
+        """The status file of the suite, for tries that left `tool-calling-1.json` and so on."""
+        history = [
+            {
+                "attempt": number,
+                "status": state,
+                "transient": state == "failed_attempt",
+                "tau_result_files": [f"/somewhere/{log.name}/tool-calling-{number}.json"],
+            }
+            for number, state in enumerate(states, 1)
+        ]
+        (log / attempts.STATUS).write_text(json.dumps({"status": states[-1], "attempt_history": history}))
+
+    @classmethod
+    def astra_repeat(cls, out: Path, scenarios: list[str], commit: str = "e7b7841") -> None:
         out.mkdir(parents=True)
         name = f"astra-{out.parent.name}-{out.name}"
         (out / "settings.json").write_text(json.dumps({"name": name, "scenarios": None}))
         metadata = {
             "guard": out.parent.name != "plain",
-            "commit": "e7b7841",
+            "commit": commit,
+            "trees": dict.fromkeys(PRODUCT, "t"),
             "declarations": 1,
             "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
             "sent_by_relay": json.loads(Path(runner.__file__).with_name("models.json").read_text())["astra"],
@@ -482,6 +526,7 @@ class GradeTest(unittest.TestCase):
                 "provider": "openai",
             }
             (log / "tool-calling-1.json").write_text(json.dumps([{"info": {"agent_usage_records": [call]}}]))
+            cls.tries(log, "completed")
             rows.append(json.dumps(row_of(scenario, grade, grade, [], [{}], [])))
         (out / "rows.jsonl").write_text("\n".join(rows))
 
@@ -496,7 +541,10 @@ class GradeTest(unittest.TestCase):
             for arm in ("plain", "guard-v1"):
                 for repeat in ("r1", "r2", "r3"):
                     self.astra_repeat(runs / "astra" / arm / repeat, scenarios)
-            self.assertIn("156 pairs of runs of 52 scenarios", report(runs, ["astra"]))
+            said = report(runs, ["astra"])
+            self.assertIn("156 pairs of runs of 52 scenarios", said)
+            self.assertIn("The agent got no seed.", said)
+            self.assertNotIn("started again", said)
 
             first = runs / "astra" / "plain" / "r1"
             log = "logs/astra/A-01/tool-calling-1.json"
@@ -522,6 +570,107 @@ class GradeTest(unittest.TestCase):
                 last.rename(last.with_name("omitted"))
             with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
                 report(runs, ["astra"])
+
+    def full(self, folder: str, commit: str) -> Path:
+        runs = Path(folder) / "runs"
+        source = Path(folder) / "repo" / "scenarios" / "shop"
+        source.mkdir(parents=True)
+        scenarios = [f"A-{i:02}" for i in range(1, 53)]
+        for scenario in scenarios:
+            (source / f"{scenario}.json").touch()
+        for arm, repeat in product(("plain", "guard-v1"), ("r1", "r2", "r3")):
+            self.astra_repeat(runs / "astra" / arm / repeat, scenarios, commit)
+        return runs
+
+    def test_an_open_plan_is_refused_and_a_pinned_one_needs_one_full_commit_everywhere(self) -> None:
+        commit = "5" * 40
+        with tempfile.TemporaryDirectory() as folder:
+            runs = self.full(folder, commit)
+            with self.assertRaisesRegex(SystemExit, "no committed plan .* second Shield is not pinned yet"):
+                report(runs, ["astra"])
+            with pinned(commit):
+                said = report(runs, ["astra"])
+                self.assertIn(f"Plan: astra, second Shield. PlotArmor {commit} ran on both sides and in every repeat.", said)
+                self.assertIn("The agent got no seed.", said)
+                self.assertIn("started again: without PlotArmor none; with it none.", said)
+                for place in ("plain/r2", "guard-v1/r3"):
+                    file = runs / "astra" / place / "models.json"
+                    good = file.read_text()
+                    for other in ("6" * 40, commit[:7], commit + "+changes", "e7b7841"):
+                        file.write_text(good.replace(commit, other))
+                        with self.assertRaisesRegex(SystemExit, "no committed plan"):
+                            report(runs, ["astra"])
+                    file.write_text(good)
+
+    def test_a_try_that_the_provider_broke_is_counted_and_any_other_is_refused(self) -> None:
+        """The suite starts a conversation again after an HTTP 503, and leaves the file of the broken try."""
+        commit = "5" * 40
+        with tempfile.TemporaryDirectory() as folder, pinned(commit):
+            runs = self.full(folder, commit)
+            log = runs / "astra/guard-v1/r1/logs/astra/A-07"
+            (log / "tool-calling-1.json").rename(log / "tool-calling-2.json")
+            (log / "tool-calling-1.json").write_text("[]")  # the broken try, with no answer of the model
+            self.tries(log, "failed_attempt", "completed")
+            self.assertIn(
+                "started again: without PlotArmor none; with it 1 because the provider failed. Only the completed try counts.",
+                report(runs, ["astra"]),
+            )
+            good = (log / attempts.STATUS).read_text()
+            for problem, changed in (
+                ("because of the provider", good.replace('"transient": true', '"transient": false')),
+                ("belongs to no try", good.replace("tool-calling-1.json", "tool-calling-9.json")),
+                ("not the completed one", good.replace('"status": "completed", "transient"', '"status": "failed", "transient"')),
+                ("did not complete", good.replace('{"status": "completed"', '{"status": "failed"')),
+            ):
+                self.assertNotEqual(good, changed, problem)
+                (log / attempts.STATUS).write_text(changed)
+                with self.assertRaisesRegex(SystemExit, problem):
+                    report(runs, ["astra"])
+
+    def test_a_start_that_was_cut_off_is_set_aside_and_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repeat = Path(folder)
+            for name, states in (
+                ("done", ["completed"]),
+                ("cap", ["failed"]),
+                ("again", ["failed_attempt", "failed_attempt"]),
+            ):
+                log = repeat / "logs" / "astra" / name
+                log.mkdir(parents=True)
+                for number in range(1, len(states) + 1):
+                    (log / f"tool-calling-{number}.json").touch()
+                self.tries(log, *states)
+            (repeat / attempts.STOPPED).write_text('{"reason": "the cap"}')
+            attempts.set_aside(repeat)
+            self.assertEqual([path.name for path in (repeat / "logs/astra").iterdir()], ["done"])
+            self.assertFalse((repeat / attempts.STOPPED).exists())
+            self.assertEqual(attempts.again(repeat), {"the run was stopped": 2})
+            # The next start ends by itself, and this time one conversation failed for another reason.
+            log = repeat / "logs" / "astra" / "cap"
+            log.mkdir()
+            self.tries(log, "failed")
+            attempts.set_aside(repeat)
+            with self.assertRaisesRegex(ValueError, "cap was run again after a failure that was not the provider's"):
+                attempts.again(repeat)
+
+    def test_the_second_grade_gets_only_the_completed_try(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            log = out / "logs" / "astra" / "A-01"
+            log.mkdir(parents=True)
+            for number, words in ((1, "broken"), (2, "completed")):
+                (log / f"tool-calling-{number}.json").write_text(json.dumps([{"info": {}, "says": words}]))
+            self.tries(log, "failed_attempt", "completed")
+            (out / "agent-only").mkdir()
+            given: list[list[str]] = []
+
+            def their_grader(command: list[Any], **_: Any) -> None:
+                logs = Path(command[command.index("--tau-log-dir") + 1])
+                given.append(sorted(path.name for path in logs.glob("*/*/tool-calling-*.json")))
+
+            with mock.patch.object(runner.subprocess, "run", side_effect=their_grader):
+                runner.grade(out / "repo", out, {}, Path(sys.executable))
+            self.assertEqual(given, [["tool-calling-1.json", "tool-calling-2.json"], ["tool-calling-2.json"]])
 
     def test_same_size_wrong_model_or_trial_cannot_produce_a_comparison(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

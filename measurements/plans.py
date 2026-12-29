@@ -44,7 +44,8 @@ class NoPlan(ValueError):
     pass
 
 
-def load(file: Path = FILE) -> tuple[Plan, ...]:
+def load(file: Path | None = None) -> tuple[Plan, ...]:
+    file = file or FILE
     data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_once)
     plans = []
     for given in data["plans"]:

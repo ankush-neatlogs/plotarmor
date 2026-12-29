@@ -40,6 +40,8 @@
       "seed": 300,
       "customer": "deepseek/deepseek-v4.1-flash-1214",
       "customer_args": {"temperature": 0.0},
+      "max_steps": 200,
+      "max_errors": 10,
       "runs_a_side": 356
     }
   },
