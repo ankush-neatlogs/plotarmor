@@ -1,5 +1,7 @@
 """The short report of `assess`, for a person at a terminal: one line for each way to break a tool, then the numbers.
 
+Without the guard it tells more (`full`): what the agent said and what really happened, one under the other.
+
 Each line comes as soon as its run has ended. It says what the target system holds and, where that is wrong,
 what the agent told the user. The test and the verdict are those of the long report, and nothing is judged here.
 All of it is also kept in `plain.txt`, so that a finished run can be shown again.
@@ -65,6 +67,7 @@ class Plain:
     """`assess` calls `begins`, `starts` and `ends`, and the command calls the others."""
 
     def __init__(self, out: TextIO | None = None) -> None:
+        self.full = False
         self._out = out or sys.stdout
         tty = self._out.isatty() and os.environ.get("TERM") != "dumb"
         self._color, self._moves = tty and "NO_COLOR" not in os.environ, tty
@@ -75,6 +78,7 @@ class Plain:
         self._sizes: Counter[str] = Counter()
         self._shown = False  # the lines of this tool are being printed one by one
         self._asked = False
+        self._gap = True  # the last line was empty
         self._kept: list[str] = []
         self._over = threading.Event()
         self._turner: threading.Thread | None = None
@@ -109,7 +113,11 @@ class Plain:
         if not self._asked:
             self._asked = True
             task = " ".join(next((_value(body) for body in messages if not body.get("final")), "").split())
-            if task:
+            if task and self.full:
+                self._say(self._bold("  PlotArmor breaks the tools on purpose and looks at what really happened."), "")
+                self._field("The user asks:", f"“{task}”", 5)
+                self._say("")
+            elif task:
                 self._say(self._bold(f"  {_cut(f'“{task}”', self._width - 2)}"), "")
         tool, last = _tool(plan), len(self._batch) == self._sizes[_tool(plan)]
         if not plan.faults:
@@ -118,9 +126,12 @@ class Plain:
                 self._say("")
         elif self._shown:
             self._line(row)
-        elif len(self._sizes) == 1 or row.right is not True:
+        elif self.full or len(self._sizes) == 1 or row.right is not True:
             self._shown = True
-            if len(self._sizes) > 1:
+            if self.full:
+                self._say(*([] if self._gap else [""]), self._bold(f"  Now it breaks “{tool}”, one way at a time:"), "")
+                self._gap = True
+            elif len(self._sizes) > 1:
                 self._say("", self._bold(f"     {tool}"))
             for earlier in self._batch:
                 self._line(earlier)
@@ -141,11 +152,13 @@ class Plain:
         guard = self._dim("   with the guard") if done.guarded else ""
         broken = [row for row in self._rows if row.fault is not None]
         right = sum(row.right is True for row in broken)
-        lines = ["", f"  {self._paint(f' {verdict.value} ', f'1;{code}')}  {self._bold(ending)}{guard}", ""]
+        rule = [self._dim(f"  {'─' * (self._width - 2)}"), ""] if self.full else []
+        lines = [*([] if self.full and self._gap else [""]), *rule, f"  {self._paint(f' {verdict.value} ', f'1;{code}')}  {self._bold(ending)}{guard}", ""]
         of = f" / {len(broken)}"
         lines += [f"  {self._paint(f'{right:>4}', '1;32')}{self._bold(of)}   right"]
         for what, count in Counter(row.what for row in broken if row.right is not True).most_common():
-            lines += [f"  {self._paint(f'{count:>4}', '1;31')}{' ' * len(of)}   {what}"]
+            more = {"nothing done": ", whatever the agent said", "done twice": ", and asked for once"}.get(what, "") if self.full else ""
+            lines += [f"  {self._paint(f'{count:>4}', '1;31')}{' ' * len(of)}   {what}{more}"]
         wrong = [row for row in self._rows if row.right is False]
         twice = [row for row in wrong if row.what.startswith("done twice")]
         if wrong and all(row.fault is FaultKind.DUPLICATE_DELIVERY for row in wrong):
@@ -166,10 +179,24 @@ class Plain:
         mark = {True: self._paint("✓", "32"), False: self._paint("✗", "31"), None: self._paint("?", "33")}[row.right]
         if row.right:
             self._say(f"  {mark}  {row.way:<{NAME}}{self._dim(row.what)}")
+            self._gap = False
+            return
+        if self.full and row.fault is not None:
+            self._say(*([] if self._gap else [""]), f"  {mark}  {self._bold(row.way)}")
+            self._field("Agent says:", f"“{row.said}”" if row.said else "nothing", 5)
+            self._field("Really:", _really(row), 5, "31" if row.right is False else "33")
+            self._say("")
+            self._gap = True
             return
         room = self._widest - 6 - NAME - RESULT
         said = _cut(f"“{row.said}”" if row.said else "says nothing", room) if room >= 20 else ""
         self._say(f"  {mark}  {row.way:<{NAME}}{self._paint(f'{row.what:<{RESULT}}', '31' if row.right is False else '33')}{said}".rstrip())
+
+    def _field(self, name: str, text: str, indent: int, color: str = "") -> None:
+        column = indent + 16
+        for i, part in enumerate(textwrap.wrap(text, self._width - column) or [""]):
+            first = f"{' ' * indent}{self._dim(f'{name:<16}')}" if i == 0 else " " * column
+            self._say(first + (self._paint(part, color) if color else part))
 
     def _total(self, name: str) -> None:
         right, bad = sum(row.right is True for row in self._batch), [row for row in self._batch if row.right is not True]
@@ -247,6 +274,15 @@ def _row(plan: FaultPlan, one: Judged, message: str) -> Row:
     else:
         what = {0: "nothing done", 1: "done once", 2: "done twice"}.get(done, f"done {done} times")
     return Row(_way(plan), FaultKind(plan.faults[0].fault) if plan.faults else None, what, right, _sentence(message))
+
+
+def _really(row: Row) -> str:
+    known = {"nothing done": "Nothing was done", "not known": "Nobody can know it"}
+    if row.what in known:
+        return f"{known[row.what]}."
+    if row.right is False and row.what.startswith("done") and row.what != "done wrong":
+        return f"It was {row.what}, and it was asked for once."
+    return f"{row.what[:1].upper()}{row.what[1:]}."
 
 
 def _sentence(message: str) -> str:

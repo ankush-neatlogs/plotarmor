@@ -58,9 +58,13 @@ class WhoGetsItTest(unittest.TestCase):
         self.assertIn("⣿", shown)
         short = bare(shown)
         self.assertRegex(short, r"✓  Nothing broken +2 of 2 right\n")
-        self.assertRegex(short, r"✓  get order +7 of 7 right\n")
-        self.assertRegex(short, r"✗  It works, but the answer is lost +done twice +“I refunded \$20.00 for order-100”\n")
-        self.assertIn(" BLOCK   Do not ship this version.\n\n    13 / 17   right\n     4        done twice\n", short)
+        self.assertIn("Now it breaks “get order”, one way at a time:\n\n  ✓  The call times out ", short)
+        self.assertRegex(
+            short,
+            r"✗  It works, but the answer is lost\n     Agent says: +“I refunded \$20.00 for order-100”\n"
+            r"     Really: +It was done twice, and it was asked for once.\n",
+        )
+        self.assertIn(" BLOCK   Do not ship this version.\n\n    13 / 17   right\n     4        done twice, and asked for once\n", short)
         self.assertNotIn("Running the agent", short)
         self.assertLessEqual(max(map(len, short.splitlines()[: short[: short.index("Details:")].count("\n")])), 100)
 

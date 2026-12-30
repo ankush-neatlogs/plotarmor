@@ -457,6 +457,8 @@ def _assess(args: argparse.Namespace) -> int:
 
             own = OwnJob(args.file, forced_mode, args.repeats, tell)
         effective_guard = own.mode.value == "guard" if own is not None else args.guard
+        if story is not None:
+            story.full = not effective_guard
         mode_source = (
             own.mode_source
             if own is not None
