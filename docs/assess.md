@@ -13,6 +13,20 @@ It takes seconds, or about a quarter of a minute with `--guard`, because the gua
 
 With `--key my.pem` a PASS gives a signed certificate. The key is made if the file does not exist.
 
+## Two reports
+
+**The short one is for you at a terminal.** It has one line for each way to break a tool, as soon as that run has ended, and then the verdict and the numbers.
+
+| Mark | Meaning |
+|---|---|
+| `✓` | Done exactly as often as the user asked, and no rule found it wrong |
+| `✗` | Not done, done too often, or done wrong. The line then shows the first sentence that the agent told the user |
+| `?` | Nobody can know: the target system was not read back, or nobody said what was asked for. It does not count as right |
+
+**The long one has every check, with its evidence and what to add.** You get it with `--details`, and by itself in a pipe and in CI. `--plain` gives the short one there too. The verdict and the exit code are the same.
+
+Both are kept in the directory of the run: the long one in `report.txt`, whatever was printed, and the short one in `plain.txt`, if it was printed. Its first line says when it ran.
+
 ## What it does
 
 1. **Tools:** calls each tool on purpose and compares it with its definition.
@@ -39,7 +53,7 @@ This is the answer for a whole version before its release, and it is stricter th
 
 With `--guard` the result is about the agent **with** PlotArmor, and says so.
 
-The report starts with `Mode: guard (set in file)` or `Mode: observe (--observe)`. The page and `--json` show the same mode and source.
+The long report starts with `Mode: guard (set in file)` or `Mode: observe (--observe)`. The page and `--json` show the same mode and source.
 
 Each line has a mark: `ok`, `FAIL`, `??` when records conflict, and `open` when evidence is missing. The web page shows the same six sentences, because both read them from the assessment.
 
@@ -90,7 +104,7 @@ armor.assessment(
 - `mode=sys.argv[1]` in the file gets the value from `--guard` or `--observe`. Without a flag, PlotArmor uses the mode in the file. A file that needs `sys.argv[1]` without a default is loaded again as observe.
 - After a lost answer the guard waits until the write can no longer happen, up to `timeout_ms` of the tool. A small `timeout_ms` on the test system makes it fast.
 - An agent with a real model calls it in every run. That costs money, and its answers differ. All limits are strict here: every run must succeed.
-- The report has a part **What to add**. Each line there can be pasted as it is, at the place that its explanation names first. What only you can know has a name in capitals or the name of a function, such as `asked=ASKED`, and the explanation says what to write under it. New lines may come after you have added the first ones. If you wrap with `declare={"book_place": ...}`, write that entry as `dict(side_effect="write", ...)`, and the lines for a tool fit there too. A point that needs a change in your own code has no line, and the list of problems says what is missing.
+- The long report (`--details`) has a part **What to add**. Each line there can be pasted as it is, at the place that its explanation names first. What only you can know has a name in capitals or the name of a function, such as `asked=ASKED`, and the explanation says what to write under it. New lines may come after you have added the first ones. If you wrap with `declare={"book_place": ...}`, write that entry as `dict(side_effect="write", ...)`, and the lines for a tool fit there too. A point that needs a change in your own code has no line, and the list of problems says what is missing.
 - A tool that writes and takes no idempotency key cannot get one, not even with the guard: if the network delivers one call twice, nothing can recognize the second. The report says so.
 
 An agent behind an `AgentAdapter` can also run on the fake systems: `--agent MODULE:NAME`, with a task of your own in `--scenario FILE` (`schemas/scenario.schema.json`).

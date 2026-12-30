@@ -6,6 +6,10 @@ PlotArmor sits between an agent and its tools. **Before a release** it breaks th
 
 It is for developers whose agents do things that cannot be undone: payments, emails, tickets, records. It wraps ordinary Python functions, before you hand them to your agent or its framework.
 
+`plotarmor assess` in a terminal, with the built-in agent. The agent says the same each time, and four times it has paid twice:
+
+![A terminal. PlotArmor broke the tools of an agent in 17 ways, one line for each. 13 are right. In 4 of them the refund was made twice, and the agent says "I refunded $20.00 for order-100". The verdict is BLOCK, do not ship this version.](docs/images/assess.png)
+
 ## See it in two minutes
 
 You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python.
@@ -49,10 +53,10 @@ The refunds are counted in the ledger of the fake payment system, not by PlotArm
 `plotarmor assess` tests an agent: it calls each tool on purpose, runs the agent 5 times, and breaks its tools in 17 more runs. The page of the demo has shown the result for the agent alone: BLOCK, because 4 refunds were too many. This is the same agent with the guard, and with a certificate that is signed with a key made on the spot:
 
 ```sh
-.venv/bin/plotarmor assess --guard --key my.pem --serve
+.venv/bin/plotarmor assess --guard --key my.pem --details --serve
 ```
 
-It takes about 15 seconds, because the guard waits before it repeats a write whose end is unknown:
+It takes about 15 seconds, because the guard waits before it repeats a write whose end is unknown. Without `--details`, a terminal shows the short report of the picture above:
 
 ```text
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.

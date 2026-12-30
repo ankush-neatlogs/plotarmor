@@ -25,7 +25,7 @@ The command uses the built-in support agent and the built-in refund task. `--rep
 
 ```sh
 DIR="$(mktemp -d /tmp/plotarmor-chaosbench.XXXXXX)"
-.venv/bin/plotarmor assess --task refund --repeats 2 --dir "$DIR"
+.venv/bin/plotarmor assess --task refund --repeats 2 --details --dir "$DIR"
 ```
 
 Progress lines go to stderr. The report goes to stdout. The command exits with code 1 because the verdict is `BLOCK`.
@@ -98,7 +98,7 @@ To see an `inconclusive` recovery finding on a built-in task, run the email task
 
 ```sh
 EMAIL="$(mktemp -d /tmp/plotarmor-chaosbench-email.XXXXXX)"
-.venv/bin/plotarmor assess --task email --repeats 2 --guard --dir "$EMAIL"
+.venv/bin/plotarmor assess --task email --repeats 2 --guard --details --dir "$EMAIL"
 ```
 
 The relevant line is:
@@ -115,7 +115,7 @@ The first run names the `--guard` option in its `Next:` line. Use this command t
 
 ```sh
 GUARD="$(mktemp -d /tmp/plotarmor-chaosbench-guard.XXXXXX)"
-.venv/bin/plotarmor assess --task refund --repeats 2 --guard --dir "$GUARD"
+.venv/bin/plotarmor assess --task refund --repeats 2 --guard --details --dir "$GUARD"
 ```
 
 Expected lines, with the same `Not tried` list and exit code 0:

@@ -233,7 +233,7 @@ Exit codes: 0 when the file is written, 2 when nothing was written.
 
 Test one version of an agent and print PASS, WARN or BLOCK. The built-in systems are fake. Your own file can call real tools after `test_system=True`.
 
-Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard | --observe] [--repeats N] [--key FILE] [--dir DIR] [--json] [--base SHA] [--head SHA] [--serve] [--port PORT]`
+Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard | --observe] [--repeats N] [--key FILE] [--dir DIR] [--json | --plain | --details] [--base SHA] [--head SHA] [--serve] [--port PORT]`
 
 | Argument or option | Meaning |
 |---|---|
@@ -247,6 +247,8 @@ Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | -
 | `--key FILE` | Sign the certificate with this key. The command makes the file if it does not exist |
 | `--dir DIR` | Keep all records here, in a new or empty directory. Default: a new temporary directory |
 | `--json` | Print the report as JSON |
+| `--plain` | Print the short report: one line for each way to break a tool. Default in a terminal |
+| `--details` | Print the long report. Default in a pipe and in CI |
 | `--base SHA` | PR review base revision for the result export; use with `--head` |
 | `--head SHA` | PR review head revision for the result export; use with `--base` |
 | `--serve` | Show the report as web pages after the assessment |

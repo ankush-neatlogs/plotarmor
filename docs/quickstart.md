@@ -195,10 +195,10 @@ armor.assessment(
 **Your tools are really called, many times and on purpose in the wrong way.** So this is only for a test system, and nothing runs until you write `test_system=True`. Then:
 
 ```sh
-.venv/bin/plotarmor assess shop.py --serve
+.venv/bin/plotarmor assess shop.py --details --serve
 ```
 
-It takes about ten seconds here, prints the report and then the address of the page. Press Ctrl-C to stop. The agent of this page gets a BLOCK, with good reasons: it sends some vouchers twice, it gives up when `lookup_customer` fails once, and `send_voucher` accepts an amount that is no number. "What to add" lists the lines for your file that close what is open. Run it again with `--guard` to see what PlotArmor stops.
+It takes about ten seconds here, prints the report and then the address of the page. Press Ctrl-C to stop. The agent of this page gets a BLOCK, with good reasons: it sends some vouchers twice, it gives up when `lookup_customer` fails once, and `send_voucher` accepts an amount that is no number. "What to add" lists the lines for your file that close what is open. Without `--details` you get a short report. Run it again with `--guard` to see what PlotArmor stops.
 
 For your own agent, `.venv/bin/plotarmor init` writes a file with every setting explained, which works as it is. [Assess an agent](assess.md) has the rest, and [Frameworks](frameworks.md) shows the same for LangGraph, OpenAI Agents and Anthropic.
 

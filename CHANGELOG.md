@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- `plotarmor assess` prints a short report in a terminal: one line for each way to break a tool, what the target system holds, and what the agent said where that is wrong. `--details` prints the long one. In a pipe, in CI and with `--json` nothing changed. [Two reports](docs/assess.md#two-reports)
+
 ## 0.1.0 — 29 December 2026
 
 This is the first release of PlotArmor. PlotArmor puts a record between an AI agent and its tools. Before release it tests an agent version and gives PASS, WARN or BLOCK. After release it records calls, and in guard mode it stops a repeated write and returns the answer of the first write. All fixtures, examples and benchmarks use synthetic systems and synthetic data.
