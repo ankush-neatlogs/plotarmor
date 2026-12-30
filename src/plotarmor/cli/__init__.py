@@ -188,6 +188,9 @@ def _parser() -> argparse.ArgumentParser:
         "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
     )
     assess.add_argument("--json", action="store_true", help="print the report as JSON")
+    assess.add_argument(
+        "--plain", action="store_true", help="say in plain words, run by run, what the agent said and what really happened"
+    )
     mode = assess.add_mutually_exclusive_group()
     mode.add_argument("--guard", action="store_true", help="assess the agent with the guard switched on")
     mode.add_argument("--observe", action="store_true", help="assess the agent in observe mode")
@@ -419,9 +422,12 @@ def _init(file: str) -> int:
 
 def _assess(args: argparse.Namespace) -> int:
     from plotarmor.certificate import LocalKey, SigningKeyError
-    from plotarmor.cli import assess, show, target
+    from plotarmor.cli import assess, plain, show, target
     from plotarmor.cli.tasks import TASKS
 
+    if args.plain and args.json:
+        raise _InputError("assess: choose --plain or --json")
+    story = plain.Plain() if args.plain else None
     if args.serve and not show.built():
         raise _InputError(_NO_PAGES)  # before the work, and not after it
     if (args.base is None) != (args.head is None):
@@ -430,7 +436,8 @@ def _assess(args: argparse.Namespace) -> int:
         raise _InputError("assess: FILE brings its own agent and task. Leave out --agent, --task and --scenario")
 
     def tell(line: str) -> None:
-        print(line, file=sys.stderr, flush=True)
+        if story is None:
+            print(line, file=sys.stderr, flush=True)
 
     try:
         key = None
@@ -460,8 +467,9 @@ def _assess(args: argparse.Namespace) -> int:
             base=args.base,
             head=args.head,
             mode_source=mode_source,
+            watch=story,
         )
-        said = assess.to_text(done, args.json)
+        said = assess.to_text(done, args.json) if story is None else story.closing(done)
     except OSError as exc:
         raise _InputError(f"assess: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
     except (ContractError, SigningKeyError, target.TargetError, ValueError, TypeError) as exc:

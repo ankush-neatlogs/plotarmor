@@ -74,6 +74,13 @@ TOOL_TESTER = "toolcert"  # the agent that ToolCert names in the runs of its tes
 Tell = Callable[[str], None]
 
 
+class Watch(Protocol):
+    """Told about each run of the agent when it starts and when it ends. It changes nothing."""
+
+    def starts(self, plan: FaultPlan) -> None: ...
+    def ends(self, plan: FaultPlan, one: Judged) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Done:
     assessment: Assessment
@@ -177,6 +184,7 @@ def assess(
     base: str | None = None,
     head: str | None = None,
     mode_source: str = "default",
+    watch: Watch | None = None,
 ) -> Done:
     """Assess one version. `directory` must be new or empty, and gets every record.
 
@@ -199,6 +207,8 @@ def assess(
     def run_all(plans: Sequence[FaultPlan]) -> tuple[list[Judged], list[receipts.MessageCheck]]:
         judged, read = [], []
         for plan in plans:
+            if watch is not None:
+                watch.starts(plan)
             with tempfile.TemporaryDirectory(prefix="plotarmor-run-") as home:  # the Shield starts afresh
                 trial = job.run(plan, home)
             checked = job.judge(trial)
@@ -211,6 +221,8 @@ def assess(
                 records.put(*SCOPE, record)
             behind.extend(link(record) for record in (*actions, final))
             judged.append(Judged(trial, checked.run, checked.result))
+            if watch is not None:
+                watch.ends(plan, judged[-1])
             read.append(checked)
         return judged, read
 
