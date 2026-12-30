@@ -422,7 +422,7 @@ def _init(file: str) -> int:
 
 def _assess(args: argparse.Namespace) -> int:
     from plotarmor.certificate import LocalKey, SigningKeyError
-    from plotarmor.cli import assess, plain, show, target
+    from plotarmor.cli import assess, banner, plain, show, target
     from plotarmor.cli.tasks import TASKS
 
     if args.plain and args.json:
@@ -434,6 +434,8 @@ def _assess(args: argparse.Namespace) -> int:
         raise _InputError("assess: --base and --head must be given together")
     if args.file is not None and (args.agent or args.scenario or args.task != "refund"):
         raise _InputError("assess: FILE brings its own agent and task. Leave out --agent, --task and --scenario")
+    if story is not None:
+        banner.show(sys.stdout)
 
     def tell(line: str) -> None:
         if story is None:
