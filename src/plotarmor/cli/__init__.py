@@ -191,7 +191,7 @@ def _parser() -> argparse.ArgumentParser:
     form = assess.add_mutually_exclusive_group()
     form.add_argument("--json", action="store_true", help="print the report as JSON")
     form.add_argument(
-        "--plain", action="store_true", help="print the short report: one line for each way to break a tool; default in a terminal"
+        "--plain", action="store_true", help="print the short report: each way to break a tool, the verdict and the numbers; default in a terminal"
     )
     form.add_argument("--details", action="store_true", help="print the long report; default in a pipe and in CI")
     mode = assess.add_mutually_exclusive_group()

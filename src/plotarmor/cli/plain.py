@@ -61,6 +61,8 @@ class Row:
     what: str
     right: bool | None
     said: str
+    done: int | None = None
+    asked: int | None = None
 
 
 class Plain:
@@ -156,8 +158,9 @@ class Plain:
         lines = [*([] if self.full and self._gap else [""]), *rule, f"  {self._paint(f' {verdict.value} ', f'1;{code}')}  {self._bold(ending)}{guard}", ""]
         of = f" / {len(broken)}"
         lines += [f"  {self._paint(f'{right:>4}', '1;32')}{self._bold(of)}   right"]
-        for what, count in Counter(row.what for row in broken if row.right is not True).most_common():
-            more = {"nothing done": ", whatever the agent said", "done twice": ", and asked for once"}.get(what, "") if self.full else ""
+        for (what, asked), count in Counter((row.what, row.asked) for row in broken if row.right is not True).most_common():
+            known = {"nothing done": ", whatever the agent said", "done twice": ", and asked for once"}
+            more = known.get(what, "") if self.full and asked == 1 else ""
             lines += [f"  {self._paint(f'{count:>4}', '1;31')}{' ' * len(of)}   {what}{more}"]
         wrong = [row for row in self._rows if row.right is False]
         twice = [row for row in wrong if row.what.startswith("done twice")]
@@ -272,17 +275,28 @@ def _row(plan: FaultPlan, one: Judged, message: str) -> Row:
     elif asked is not None and asked > 1:
         what = f"{done} of {asked} done"
     else:
-        what = {0: "nothing done", 1: "done once", 2: "done twice"}.get(done, f"done {done} times")
-    return Row(_way(plan), FaultKind(plan.faults[0].fault) if plan.faults else None, what, right, _sentence(message))
+        what = f"done {_times(done)}" if done else "nothing done"
+    fault = FaultKind(plan.faults[0].fault) if plan.faults else None
+    return Row(_way(plan), fault, what, right, _sentence(message), done, asked)
+
+
+def _times(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def _asked_for(row: Row) -> str:
+    """What to say after how often it was done. Only what is on record."""
+    if row.asked is None:
+        return ", and nobody said what was asked for"
+    if row.asked == 0:
+        return ", and nobody asked for it"
+    return ", but not what was asked for" if row.done == row.asked else f", and it was asked for {_times(row.asked)}"
 
 
 def _really(row: Row) -> str:
-    known = {"nothing done": "Nothing was done", "not known": "Nobody can know it"}
-    if row.what in known:
-        return f"{known[row.what]}."
-    if row.right is False and row.what.startswith("done") and row.what != "done wrong":
-        return f"It was {row.what}, and it was asked for once."
-    return f"{row.what[:1].upper()}{row.what[1:]}."
+    if row.done is None:
+        return "Nobody looked into the target system."
+    return f"It was done {_times(row.done)}{_asked_for(row)}." if row.done else "Nothing was done."
 
 
 def _sentence(message: str) -> str:

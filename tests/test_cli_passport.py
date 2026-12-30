@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import io
 import json
 import tempfile
@@ -24,6 +25,7 @@ class PassportCommandTest(unittest.TestCase):
             finally:
                 store.close()
             out, err = io.StringIO(), io.StringIO()
+            gc.collect()  # what earlier tests left open must not be reported in here
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = cli.main(["passport", str(path), events[0].run_id])
         self.assertEqual((code, err.getvalue()), (0, ""))

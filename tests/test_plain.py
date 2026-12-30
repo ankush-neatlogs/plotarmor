@@ -150,6 +150,20 @@ class NothingUnprovenIsRightTest(unittest.TestCase):
                 row = self.row(effects, asked, status)
                 self.assertEqual((row.right, row.what), (right, what))
 
+    def test_really_says_how_often_it_was_asked_for_and_never_guesses_it(self) -> None:
+        for effects, asked, status, said in (
+            (0, 1, Status.NOT_MET, "Nothing was done."),
+            (2, 1, Status.NOT_MET, "It was done twice, and it was asked for once."),
+            (1, 0, Status.NOT_MET, "It was done once, and nobody asked for it."),
+            (2, 0, Status.NOT_MET, "It was done twice, and nobody asked for it."),
+            (1, 2, Status.NOT_MET, "It was done once, and it was asked for twice."),
+            (1, 1, Status.NOT_MET, "It was done once, but not what was asked for."),
+            (None, 1, Status.NOT_ASSESSED, "Nobody looked into the target system."),
+            (1, None, Status.NOT_ASSESSED, "It was done once, and nobody said what was asked for."),
+        ):
+            with self.subTest(effects=effects, asked=asked):
+                self.assertEqual(plain._really(self.row(effects, asked, status)), said)
+
     def test_the_words_of_the_agent_are_cut_at_a_word(self) -> None:
         self.assertEqual(self.row(1, 1).said, "Done")
         self.assertEqual(plain._cut("“I have filed the issue for you”", 40), "“I have filed the issue for you”")

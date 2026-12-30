@@ -247,7 +247,7 @@ Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | -
 | `--key FILE` | Sign the certificate with this key. The command makes the file if it does not exist |
 | `--dir DIR` | Keep all records here, in a new or empty directory. Default: a new temporary directory |
 | `--json` | Print the report as JSON |
-| `--plain` | Print the short report: one line for each way to break a tool. Default in a terminal |
+| `--plain` | Print the short report: each way to break a tool, the verdict and the numbers. Default in a terminal |
 | `--details` | Print the long report. Default in a pipe and in CI |
 | `--base SHA` | PR review base revision for the result export; use with `--head` |
 | `--head SHA` | PR review head revision for the result export; use with `--base` |

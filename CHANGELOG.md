@@ -2,7 +2,7 @@
 
 ## Not released yet
 
-- `plotarmor assess` prints a short report in a terminal: one line for each way to break a tool, what the target system holds, and what the agent said where that is wrong. `--details` prints the long one. In a pipe, in CI and with `--json` nothing changed. [Two reports](docs/assess.md#two-reports)
+- `plotarmor assess` prints a short report in a terminal: each way to break a tool, what the agent said and what really happened where it went wrong, and the numbers. With `--guard` it has one line for each break. `--details` prints the long one. In a pipe, in CI and with `--json` nothing changed. [Two reports](docs/assess.md#two-reports)
 
 ## 0.1.0 — 29 December 2026
 

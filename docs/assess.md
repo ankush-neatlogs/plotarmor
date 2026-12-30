@@ -15,12 +15,12 @@ With `--key my.pem` a PASS gives a signed certificate. The key is made if the fi
 
 ## Two reports
 
-**The short one is for you at a terminal.** It has one line for each way to break a tool, as soon as that run has ended, and then the verdict and the numbers.
+**The short one is for you at a terminal.** It has each way to break a tool, as soon as that run has ended, and then the verdict and the numbers. For a break that went wrong it says what the agent told the user and what really happened. With `--guard` it is shorter still: one line for each break, and one for a whole tool if all of its breaks went right.
 
 | Mark | Meaning |
 |---|---|
 | `✓` | Done exactly as often as the user asked, and no rule found it wrong |
-| `✗` | Not done, done too often, or done wrong. The line then shows the first sentence that the agent told the user |
+| `✗` | Not done, done too often, or done wrong. The first sentence that the agent told the user stands with it |
 | `?` | Nobody can know: the target system was not read back, or nobody said what was asked for. It does not count as right |
 
 **The long one has every check, with its evidence and what to add.** You get it with `--details`, and by itself in a pipe and in CI. `--plain` gives the short one there too. The verdict and the exit code are the same.
