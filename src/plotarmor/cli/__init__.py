@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import errno
 import json
+import os
 import sys
 import tempfile
 import time
@@ -187,10 +188,12 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument(
         "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
     )
-    assess.add_argument("--json", action="store_true", help="print the report as JSON")
-    assess.add_argument(
-        "--plain", action="store_true", help="say in plain words, run by run, what the agent said and what really happened"
+    form = assess.add_mutually_exclusive_group()
+    form.add_argument("--json", action="store_true", help="print the report as JSON")
+    form.add_argument(
+        "--plain", action="store_true", help="print the short report: one line for each way to break a tool; default in a terminal"
     )
+    form.add_argument("--details", action="store_true", help="print the long report; default in a pipe and in CI")
     mode = assess.add_mutually_exclusive_group()
     mode.add_argument("--guard", action="store_true", help="assess the agent with the guard switched on")
     mode.add_argument("--observe", action="store_true", help="assess the agent in observe mode")
@@ -422,12 +425,12 @@ def _init(file: str) -> int:
 
 def _assess(args: argparse.Namespace) -> int:
     from plotarmor.certificate import LocalKey, SigningKeyError
-    from plotarmor.cli import assess, banner, plain, show, target
+    from plotarmor.cli import assess, plain, show, target
     from plotarmor.cli.tasks import TASKS
 
-    if args.plain and args.json:
-        raise _InputError("assess: choose --plain or --json")
-    story = plain.Plain() if args.plain else None
+    # Scripts read the long report, so only a person at a terminal gets the short one without asking.
+    person = sys.stdout.isatty() and "CI" not in os.environ
+    story = plain.Plain() if args.plain or (person and not args.details and not args.json) else None
     if args.serve and not show.built():
         raise _InputError(_NO_PAGES)  # before the work, and not after it
     if (args.base is None) != (args.head is None):
@@ -435,11 +438,13 @@ def _assess(args: argparse.Namespace) -> int:
     if args.file is not None and (args.agent or args.scenario or args.task != "refund"):
         raise _InputError("assess: FILE brings its own agent and task. Leave out --agent, --task and --scenario")
     if story is not None:
-        banner.show(sys.stdout)
+        story.opens()
 
     def tell(line: str) -> None:
         if story is None:
             print(line, file=sys.stderr, flush=True)
+        else:
+            story.tells(line)
 
     try:
         key = None
@@ -480,6 +485,9 @@ def _assess(args: argparse.Namespace) -> int:
         # A traceback would exit with 1, which says that the agent was assessed and is blocked.
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"assess: internal error, nothing is decided: {detail}") from exc
+    finally:
+        if story is not None:
+            story.stop()
     print(said, flush=True)
     if args.serve:
         # With --json, stdout holds the report and nothing else.

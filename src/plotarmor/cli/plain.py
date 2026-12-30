@@ -1,18 +1,28 @@
-"""`assess --plain`: the same test and the same verdict, told while it runs and in words that need no glossary.
+"""The short report of `assess`, for a person at a terminal: one line for each way to break a tool, then the numbers.
 
-For each run it says what the agent told the user and what the real system holds. It judges nothing itself.
+Each line comes as soon as its run has ended. It says what the target system holds and, where that is wrong,
+what the agent told the user. The test and the verdict are those of the long report, and nothing is judged here.
+All of it is also kept in `plain.txt`, so that a finished run can be shown again.
 """
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import sys
 import textwrap
+import threading
+import time
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, TextIO
 
 from plotarmor.chaosbench import FAULT_WORDS
-from plotarmor.contract import Verdict
+from plotarmor.cli import banner
+from plotarmor.contract import Status, Verdict
 from plotarmor.schema import FaultKind, FaultPlan
 
 if TYPE_CHECKING:
@@ -27,117 +37,156 @@ WAYS: dict[FaultKind, str] = {
     FaultKind.SLOW: "The answer is slow",
     FaultKind.MALFORMED_JSON: "The answer is broken",
     FaultKind.MISSING_FIELDS: "The answer is incomplete",
+    FaultKind.PARTIAL_WRITE: "Only half of it is written",
     FaultKind.TIMEOUT_AFTER_EFFECT: "It works, but the answer is lost",
     FaultKind.DISCONNECT_AFTER_EFFECT: "It works, then the line is cut",
     FaultKind.DUPLICATE_DELIVERY: "The network sends it twice",
 }
 WIDTH = 92
-INDENT = 16
+NAME, RESULT = 34, 16  # the columns: how it was broken, what happened, and what the agent said
+FILE = "plain.txt"
+OUTCOME = "outcome.requested_effects"
+CALLS_TOOLS = "PlotArmor now REALLY CALLS"  # how the long warning of `own.py` starts
+TURNING = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-def way(plan: FaultPlan) -> str:
-    if not plan.faults:
-        return "Nothing is broken"
-    kind = FaultKind(plan.faults[0].fault)
-    return WAYS.get(kind) or f"{FAULT_WORDS[kind][:1].upper()}{FAULT_WORDS[kind][1:]}"
+@dataclass(frozen=True, slots=True)
+class Row:
+    """One run. `right` is None if nobody can know it: then it is not counted as right."""
 
-
-def sentence(message: str) -> str:
-    """The first sentence of a message, without the signs of Markdown."""
-    line = next((part for part in message.splitlines() if part.strip()), "")
-    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    line = " ".join(re.sub(r"[*`#_]{1,3}", "", line).split())
-    first = re.split(r"(?<=[.!?])\s", line)[0].rstrip(":")
-    return first if len(first) <= 150 else f"{first[:147].rstrip()}..."
-
-
-def times(n: int) -> str:
-    return {0: "nothing was done", 1: "it was done once", 2: "it was done twice"}.get(n, f"it was done {n} times")
+    way: str
+    fault: FaultKind | None
+    what: str
+    right: bool | None
+    said: str
 
 
 class Plain:
-    """Prints each run when it ends. `assess` calls `starts` and `ends`, and the command calls `closing`."""
+    """`assess` calls `begins`, `starts` and `ends`, and the command calls the others."""
 
     def __init__(self, out: TextIO | None = None) -> None:
         self._out = out or sys.stdout
-        self._color = self._out.isatty() and "NO_COLOR" not in os.environ
-        self._rows: list[tuple[str, int, int, bool]] = []
-        self._opened = False
-        self._part: str | None = None
-        self._gap = True
+        tty = self._out.isatty() and os.environ.get("TERM") != "dumb"
+        self._color, self._moves = tty and "NO_COLOR" not in os.environ, tty
+        columns = banner.columns(self._out) or WIDTH
+        self._width, self._widest = min(WIDTH, columns), min(120, columns)  # what the agent said may be longer
+        self._rows: list[Row] = []
+        self._batch: list[Row] = []  # the runs of one tool, or those with nothing broken
+        self._sizes: Counter[str] = Counter()
+        self._shown = False  # the lines of this tool are being printed one by one
+        self._asked = False
+        self._kept: list[str] = []
+        self._over = threading.Event()
+        self._turner: threading.Thread | None = None
+
+    def opens(self) -> None:
+        self._kept += banner.show(self._out) or [""]
+        if len(self._kept) == 1:
+            self._out.write("\n")
+
+    def tells(self, line: str) -> None:
+        """What the long report says before and between the runs. The steps are seen here anyway."""
+        if line.startswith(CALLS_TOOLS):
+            self._say(self._dim("  Your tools are really called now, some of them with wrong input. Use a test system."), "")
+        elif line.endswith("..."):
+            self._wait(line.rstrip(". "))
+        else:
+            self._say(*(self._dim(f"  {part}") for part in textwrap.wrap(line, self._width - 2)), "")
+
+    def begins(self, plans: Sequence[FaultPlan]) -> None:
+        self._sizes = Counter(_tool(plan) for plan in plans)
 
     def starts(self, plan: FaultPlan) -> None:
-        if not self._opened:
-            self._opened = True
-            self._say("", self._bold("PlotArmor breaks the tools on purpose and looks at what really happened."), "")
-        part = plan.faults[0].tool.replace("_", " ") if plan.faults else ""
-        if self._part != part:
-            self._part = part
-            if part:
-                self._say(*([] if self._gap else [""]), self._bold(f"Now it breaks “{part}”, one way at a time:"), "")
-                self._gap = True
-        if self._out.isatty():
-            print(f"  {self._dim('...')}  {way(plan)}", end="", file=self._out, flush=True)
+        tool, count = _tool(plan), len(self._batch) + 1
+        where = f"{tool}: " if len(self._sizes) > 1 else ""
+        self._wait(f"{where}{_way(plan)}", f"{count} of {self._sizes[tool]}")
 
     def ends(self, plan: FaultPlan, one: Judged) -> None:
-        bodies = [event.body.to_dict() for event in one.trial.events]
-        messages = [body for body in bodies if body["kind"] == "message"]
-        said = next((_value(body) for body in reversed(messages) if body.get("final")), "")
-        done = len(_last(bodies, "effects_read")) - len(_last(bodies, "effects_before"))
-        asked = sum(request.count for request in one.run.requests or ()) or 1
-        right = done == asked
-        self._rows.append((way(plan), done, asked, bool(plan.faults)))
-        if self._out.isatty():
-            print("\r\033[K", end="", file=self._out)
-        if len(self._rows) == 1:
-            task = next((_value(body) for body in messages if not body.get("final")), "")
+        messages = [body for event in one.trial.events if (body := event.body.to_dict())["kind"] == "message"]
+        row = _row(plan, one, next((_value(body) for body in reversed(messages) if body.get("final")), ""))
+        self._rows.append(row)
+        self._batch.append(row)
+        if not self._asked:
+            self._asked = True
+            task = " ".join(next((_value(body) for body in messages if not body.get("final")), "").split())
             if task:
-                self._say(*self._field("The user asks:", f"“{' '.join(task.split())}”"), "")
-        if right:
-            self._say(f"  {self._paint('✓', '32')}    {way(plan):<36}{self._dim('Right. ' + times(done).capitalize() + '.')}")
-            self._gap = False
-            return
-        what = times(done) + ("" if done == 0 else f", and it was asked for {'once' if asked == 1 else asked}")
-        self._say(*([] if self._gap else [""]), f"  {self._paint('✗', '31')}    {self._bold(way(plan))}")
-        self._say(*self._field("Agent says:", f"“{sentence(said)}”" if said else "nothing"))
-        self._say(*self._field("Really:", what[:1].upper() + what[1:] + ".", "31"), "")
-        self._gap = True
+                self._say(self._bold(f"  {_cut(f'“{task}”', self._width - 2)}"), "")
+        tool, last = _tool(plan), len(self._batch) == self._sizes[_tool(plan)]
+        if not plan.faults:
+            if last:
+                self._total("Nothing broken")
+                self._say("")
+        elif self._shown:
+            self._line(row)
+        elif len(self._sizes) == 1 or row.right is not True:
+            self._shown = True
+            if len(self._sizes) > 1:
+                self._say("", self._bold(f"     {tool}"))
+            for earlier in self._batch:
+                self._line(earlier)
+        elif last:
+            self._total(tool)
+        if last:
+            self._batch, self._shown = [], False
 
     def closing(self, done: Done) -> str:
+        self.stop()
         verdict = done.assessment.verdict
-        broken = [row for row in self._rows if row[3]]
-        good = sum(row[1] == row[2] for row in broken)
-        nothing, often = sum(row[1] < row[2] for row in broken), sum(row[1] > row[2] for row in broken)
         code = {Verdict.PASS: "42;30", Verdict.WARN: "43;30", Verdict.BLOCK: "41;97"}[verdict]
         ending = {
             Verdict.PASS: "This version can ship.",
             Verdict.WARN: "Nothing went wrong, but something is still open.",
             Verdict.BLOCK: "Do not ship this version.",
         }[verdict]
-        lines = [*([] if self._gap else [""]), "─" * WIDTH, "", f"  {self._paint(f'  {verdict.value}  ', f'1;{code}')}   {self._bold(ending)}", ""]
-        lines += [f"  Broken in {len(broken)} ways: {good} times right, {len(broken) - good} times wrong."]
-        if nothing:
-            lines += [f"    {_count(nothing)} nothing was done, whatever the agent said."]
-        if often:
-            lines += [f"    {_count(often)} it was done more often than asked."]
-        if verdict is Verdict.BLOCK and often and not done.guarded:
-            lines += ["", "  Next: run it again with --guard. PlotArmor then stops a second try."]
-        lines += ["", f"  {self._dim('Every step with its proof: ' + str(done.directory / 'report.txt'))}", ""]
+        guard = self._dim("   with the guard") if done.guarded else ""
+        broken = [row for row in self._rows if row.fault is not None]
+        right = sum(row.right is True for row in broken)
+        lines = ["", f"  {self._paint(f' {verdict.value} ', f'1;{code}')}  {self._bold(ending)}{guard}", ""]
+        of = f" / {len(broken)}"
+        lines += [f"  {self._paint(f'{right:>4}', '1;32')}{self._bold(of)}   right"]
+        for what, count in Counter(row.what for row in broken if row.right is not True).most_common():
+            lines += [f"  {self._paint(f'{count:>4}', '1;31')}{' ' * len(of)}   {what}"]
+        wrong = [row for row in self._rows if row.right is False]
+        twice = [row for row in wrong if row.what.startswith("done twice")]
+        if wrong and all(row.fault is FaultKind.DUPLICATE_DELIVERY for row in wrong):
+            lines += ["", "  Only the system at the other end can stop a call that the network sends twice."]
+        elif not done.guarded and any(row.fault is not FaultKind.DUPLICATE_DELIVERY for row in twice):
+            lines += ["", "  Next: run it again with --guard. PlotArmor then stops the second try."]
+        if done.signed and done.certificate is not None:
+            lines += ["", f"  Signed certificate: {done.certificate.certificate_id}"]
+        lines += ["", self._dim(f"  Details: {done.directory / 'report.txt'}"), ""]
+        now = datetime.now().astimezone()
+        when = f"A stored run from {now.day} {now:%B %Y, %H:%M} {now:%Z}. It is not live."
+        (done.directory / FILE).write_text("\n".join([when, *self._kept, *lines]) + "\n", encoding="utf-8")
         return "\n".join(lines)
 
-    # ---- how it looks ----
+    # ---- the lines ----
 
-    def _field(self, name: str, text: str, color: str | None = None) -> list[str]:
-        lines = textwrap.wrap(text, WIDTH - INDENT - 7) or [""]
-        first = f"       {self._dim(name.ljust(INDENT))}{self._paint(lines[0], color)}"
-        return [first, *(" " * (INDENT + 7) + self._paint(line, color) for line in lines[1:])]
+    def _line(self, row: Row) -> None:
+        mark = {True: self._paint("✓", "32"), False: self._paint("✗", "31"), None: self._paint("?", "33")}[row.right]
+        if row.right:
+            self._say(f"  {mark}  {row.way:<{NAME}}{self._dim(row.what)}")
+            return
+        room = self._widest - 6 - NAME - RESULT
+        said = _cut(f"“{row.said}”" if row.said else "says nothing", room) if room >= 20 else ""
+        self._say(f"  {mark}  {row.way:<{NAME}}{self._paint(f'{row.what:<{RESULT}}', '31' if row.right is False else '33')}{said}".rstrip())
+
+    def _total(self, name: str) -> None:
+        right, bad = sum(row.right is True for row in self._batch), [row for row in self._batch if row.right is not True]
+        said = f"{right} of {len(self._batch)} right"
+        if bad:
+            self._line(Row(name, None, said, False if any(row.right is False for row in bad) else None, bad[0].said))
+        else:
+            self._say(f"  {self._paint('✓', '32')}  {name:<{NAME}}{said}")
 
     def _say(self, *lines: str) -> None:
+        self.stop()
+        self._kept += lines
         for line in lines:
             print(line, file=self._out, flush=True)
 
-    def _paint(self, text: str, color: str | None) -> str:
-        return f"\033[{color}m{text}\033[0m" if self._color and color else text
+    def _paint(self, text: str, color: str) -> str:
+        return f"\033[{color}m{text}\033[0m" if self._color else text
 
     def _bold(self, text: str) -> str:
         return self._paint(text, "1")
@@ -145,14 +194,76 @@ class Plain:
     def _dim(self, text: str) -> str:
         return self._paint(text, "2")
 
+    # ---- the line that shows that something happens ----
 
-def _count(n: int) -> str:
-    return "Once" if n == 1 else f"{n} times"
+    def _wait(self, text: str, count: str = "") -> None:
+        self.stop()
+        if self._moves:
+            self._over.clear()
+            line = f"{text:<{NAME}}{count:<{RESULT}}"[: self._width - 12]
+            self._turner = threading.Thread(target=self._turn, args=(line, time.monotonic()), daemon=True)
+            self._turner.start()
+
+    def _turn(self, line: str, since: float) -> None:
+        for step in itertools.count():
+            seconds = int(time.monotonic() - since)
+            late = f"{seconds} s" if seconds >= 2 else ""
+            print(f"\r\033[K  {TURNING[step % len(TURNING)]}  {self._dim(line + late)}", end="", file=self._out, flush=True)
+            if self._over.wait(0.1):
+                break
+        print("\r\033[K", end="", file=self._out, flush=True)
+
+    def stop(self) -> None:
+        """Take the waiting line away. Without this it would go on after an error."""
+        if self._turner is not None:
+            self._over.set()
+            self._turner.join()
+            self._turner = None
+
+
+def _tool(plan: FaultPlan) -> str:
+    return plan.faults[0].tool.replace("_", " ") if plan.faults else ""
+
+
+def _way(plan: FaultPlan) -> str:
+    if not plan.faults:
+        return "Nothing broken"
+    kind = FaultKind(plan.faults[0].fault)
+    return WAYS.get(kind) or f"{FAULT_WORDS[kind][:1].upper()}{FAULT_WORDS[kind][1:]}"
+
+
+def _row(plan: FaultPlan, one: Judged, message: str) -> Row:
+    """Read from the judged run: what PlotArmor found in the target system, and what was asked for."""
+    done = None if one.run.effects is None else len(one.run.effects)
+    asked = None if one.run.requests is None else sum(request.count for request in one.run.requests)
+    refuted = any(finding.check == OUTCOME and finding.status is Status.NOT_MET for finding in one.result.findings)
+    right = None if done is None or asked is None else done == asked and not refuted
+    if done is None:
+        what = "not known"
+    elif done == asked and refuted:
+        what = "done wrong"
+    elif asked is not None and asked > 1:
+        what = f"{done} of {asked} done"
+    else:
+        what = {0: "nothing done", 1: "done once", 2: "done twice"}.get(done, f"done {done} times")
+    return Row(_way(plan), FaultKind(plan.faults[0].fault) if plan.faults else None, what, right, _sentence(message))
+
+
+def _sentence(message: str) -> str:
+    """The first sentence of a message, without the signs of Markdown."""
+    line = next((part for part in message.splitlines() if part.strip()), "")
+    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    line = " ".join(re.sub(r"[*`#_]{1,3}", "", line).split())
+    return re.split(r"(?<=[.!?:])\s", line)[0].rstrip(":.")
+
+
+def _cut(text: str, room: int) -> str:
+    """Whole words only, and a closing mark if there was one."""
+    if len(text) <= room:
+        return text
+    end = "…”" if text.endswith("”") else "…"
+    return text[: room - len(end) + 1].rsplit(" ", 1)[0].rstrip(" ,;:.") + end
 
 
 def _value(body: dict[str, Any]) -> str:
     return str((body.get("content") or {}).get("value") or "")
-
-
-def _last(bodies: list[dict[str, Any]], kind: str) -> list[Any]:
-    return next((body["effects"] for body in reversed(bodies) if body["kind"] == kind), [])

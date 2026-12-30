@@ -75,8 +75,9 @@ Tell = Callable[[str], None]
 
 
 class Watch(Protocol):
-    """Told about each run of the agent when it starts and when it ends. It changes nothing."""
+    """Told which runs come next, and about each one when it starts and when it ends. It changes nothing."""
 
+    def begins(self, plans: Sequence[FaultPlan]) -> None: ...
     def starts(self, plan: FaultPlan) -> None: ...
     def ends(self, plan: FaultPlan, one: Judged) -> None: ...
 
@@ -206,6 +207,8 @@ def assess(
 
     def run_all(plans: Sequence[FaultPlan]) -> tuple[list[Judged], list[receipts.MessageCheck]]:
         judged, read = [], []
+        if watch is not None:
+            watch.begins(plans)
         for plan in plans:
             if watch is not None:
                 watch.starts(plan)

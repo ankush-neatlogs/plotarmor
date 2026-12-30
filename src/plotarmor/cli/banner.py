@@ -19,25 +19,33 @@ COLORS = {
 }  # fmt: skip
 
 
+def columns(out: TextIO) -> int:
+    """The width of the terminal, or 0 if there is none."""
+    try:
+        return os.get_terminal_size(out.fileno()).columns if out.isatty() else 0
+    except (OSError, ValueError):
+        return 0
+
+
 def fits(out: TextIO) -> int:
     """How many columns there are for a picture. 0 if nobody looks at it, or if it would come out as signs."""
-    if not out.isatty() or os.environ.get("TERM") == "dumb" or any(name in os.environ for name in ("NO_COLOR", "CI")):
+    if os.environ.get("TERM") == "dumb" or any(name in os.environ for name in ("NO_COLOR", "CI")):
         return 0
     try:
         "⣿".encode(out.encoding or "ascii")
-        return os.get_terminal_size(out.fileno()).columns
-    except (OSError, ValueError, LookupError):
+    except (UnicodeEncodeError, LookupError):
         return 0
+    return columns(out)
 
 
-def lines(columns: int) -> list[str]:
-    if columns < 1:
+def lines(room: int) -> list[str]:
+    if room < 1:
         return []
     rows = files("plotarmor.cli").joinpath("banner.txt").read_text(encoding="utf-8").splitlines()
     art = [row.ljust(WIDTH) for row in rows[:HEIGHT]]
     ink = [row.ljust(WIDTH) for row in rows[HEIGHT:]]
-    if columns < WIDTH:
-        if columns < NAME_COLUMNS.stop - NAME_COLUMNS.start + 2:
+    if room < WIDTH:
+        if room < NAME_COLUMNS.stop - NAME_COLUMNS.start + 2:
             return ["\033[1mPlotArmor\033[0m"]
         art = [row[NAME_COLUMNS] for row in art[NAME_ROWS]]
         ink = [row[NAME_COLUMNS] for row in ink[NAME_ROWS]]
@@ -45,11 +53,14 @@ def lines(columns: int) -> list[str]:
     return [_painted(a, i) for a, i in zip(art, ink, strict=True)]
 
 
-def show(out: TextIO, seconds: float = 0.6) -> None:
+def show(out: TextIO, seconds: float = 0.6) -> list[str]:
+    """Print it line by line, and return what was printed."""
     drawn = lines(fits(out))
-    for line in ["", *drawn, ""] if drawn else []:
+    shown = ["", *drawn, ""] if drawn else []
+    for line in shown:
         print(line, file=out, flush=True)
-        time.sleep(seconds / len(drawn))
+        time.sleep(seconds / len(shown))
+    return shown
 
 
 def _painted(art: str, ink: str) -> str:
